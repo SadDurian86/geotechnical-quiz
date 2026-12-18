@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="岩土背诵">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="apple-touch-icon.png">
+<title>注册岩土条文公式背诵闯关</title>
+<!--
+如何增删背诵点（数据与逻辑分离）：
+背诵点数据在下方 const BANK = {...} 中，也可编辑 seed.json 后用 build_mem.py 重新生成本文件。
+每个模块 modules[]: {id, name, desc, points[]}
+每个背诵点四种 kind：
+1) cloze 挖空: {id,kind:"cloze",title,source,verbatim,body:"句中挖空用标记",blanks:[{answer,options:[4个含答案]}],note}
+2) chain 接龙: {id,kind:"chain",title,source,verbatim,body:"完整句",head:"上半句",tail:"下半句",options:[4个含tail],answer:正确下标,note}
+3) formula 公式拼搭: {id,kind:"formula",title,source,verbatim,body:"公式纯文本(兜底)",expr:[结构化公式],tokens:[expr叶子符号按阅读顺序],tokenDistractors:[干扰符号],params:[[符号,含义],...],note}
+   expr 节点: 字符串=一个符号槽位; ["frac",[分子节点...],[分母节点...]]=上下式分式(分子分母可含多个符号)。分式一律上下式渲染,不要用 / 拼公式。
+4) number 数字速记: {id,kind:"number",title,source,verbatim,body:"含数字的完整句",prompt:"提问",options:[4个],answer:正确下标,note}
+verbatim=true 表示确信为规范原文；false 为「要点版」复述。加新条文时复制一个同类点改内容即可，id 保持唯一。
+-->
+<style>
+:root{--bg:#f4f1ea;--card:#fffdf8;--ink:#2b2620;--muted:#7a7264;--accent:#b3541e;--accent2:#1f6f5b;--line:#e3dccb;--good:#1f7a3d;--bad:#b3261e;--gold:#d99a16}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.6}
+.wrap{max-width:640px;margin:0 auto;padding:16px 14px 48px}
+h1{font-size:24px;margin:8px 0 4px}
+.sub{color:var(--muted);font-size:13px;margin:0 0 14px}
+.stats{display:flex;gap:8px;margin:12px 0}
+.stat{flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 4px;text-align:center}
+.stat b{display:block;font-size:20px;color:var(--accent)}
+.stat span{font-size:12px;color:var(--muted)}
+.mod{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
+.mod h2{font-size:17px;margin:0 0 2px}
+.mod.meta{font-size:12px;color:var(--muted);margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 14px;cursor:pointer;color:var(--ink)}
+button:active{transform:scale(.98)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.green{background:var(--accent2);border-color:var(--accent2);color:#fff;font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+.lvl{flex:1;min-width:76px;text-align:center;padding:10px 4px;font-size:14px}
+.lvl.stars{color:var(--gold);font-size:13px;letter-spacing:2px;min-height:18px}
+.topbar{display:flex;align-items:center;gap:10px;margin:6px 0 12px}
+.topbar h2{font-size:18px;margin:0;flex:1}
+.bar{height:8px;background:#e8e1d0;border-radius:99px;overflow:hidden;margin:8px 0 14px}
+.bar i{display:block;height:100%;background:var(--accent2);transition:width.3s}
+.qcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.kind{display:inline-block;font-size:12px;background:#f3e2d3;color:var(--accent);border-radius:99px;padding:2px 10px;margin-bottom:8px;font-weight:600}
+.ptitle{font-size:15px;font-weight:700;margin:2px 0}
+.psource{font-size:12px;color:var(--muted);margin-bottom:10px}
+.body{font-size:17px;line-height:1.9;white-space:pre-wrap;margin:8px 0 14px}
+.blank{display:inline-block;min-width:56px;text-align:center;border-bottom:2px solid var(--accent);color:transparent;padding:0 6px}
+.blank.cur{background:#fdf0e2;border-radius:6px 6px 0 0}
+.blank.filled{color:var(--good);border-bottom-color:var(--good);font-weight:700}
+.blank.shown{color:var(--bad);border-bottom-color:var(--bad);font-weight:700}
+.opt{display:block;width:100%;text-align:left;margin:8px 0;padding:12px 14px;border-radius:12px;background:#fff;line-height:1.5}
+.opt.right{border-color:var(--good);background:#e9f6ec}
+.opt.wrong{border-color:var(--bad);background:#fdecea}
+.opt:disabled{opacity:1;cursor:default}
+.feedback{margin-top:12px;border-radius:12px;padding:12px 14px;font-size:14px;background:#faf6ec;border:1px solid var(--line)}
+.feedback.ok{color:var(--good);font-weight:700}.feedback.no{color:var(--bad);font-weight:700}
+.note{font-size:13px;color:var(--muted)}
+.built{min-height:56px;border:2px dashed var(--line);border-radius:12px;padding:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#fff}
+.tok{padding:7px 12px;border-radius:9px;background:#efe9da;font-weight:600;font-size:16px}
+.tok.used{opacity:.3}
+.pool{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.flash{min-height:230px;display:flex;flex-direction:column;justify-content:center;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px 18px}
+.flash.body{font-size:18px}
+.covered{filter:blur(7px);user-select:none}
+.big{font-size:40px;text-align:center;margin:10px 0}
+.center{text-align:center}
+textarea{width:100%;min-height:84px;border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;font-size:13px;background:#fff;word-break:break-all}
+.review-item{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:8px 0;font-size:14px}
+.footer{margin-top:26px;font-size:12px;color:var(--muted);text-align:center;line-height:1.7}
+/* 上下式分式与数学排版 */
+.frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 .14em;line-height:1.25}
+.frac .fnum{border-bottom:2px solid currentColor;padding:0 .32em;text-align:center}
+.frac .fden{padding:0 .32em;text-align:center}
+sub,sup{font-size:.68em;line-height:0}
+.rad{border-top:2px solid currentColor;padding:0 .1em}
+.formula-big{font-size:21px;font-weight:700;text-align:center;line-height:2.1;margin:8px 0 14px}
+.formula-layout{display:block}
+.built{font-size:19px;line-height:2}
+.slot{min-width:44px;min-height:44px;padding:6px 10px;border:2px dashed #cbbfa5;border-radius:10px;background:#fffaf0;font-weight:700;font-size:17px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;vertical-align:middle}
+.slot.filled{border-style:solid;border-color:var(--accent2);background:#eef6f1;cursor:grab}
+.slot.empty{color:#c4b896}
+.slot.drop-hover,.pool.drop-hover{outline:3px solid var(--gold);outline-offset:2px}
+.frac .slot{min-width:38px;min-height:38px;font-size:16px;padding:3px 8px}
+.tok{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+.tok.ghost{position:fixed;z-index:99;pointer-events:none;opacity:.92;box-shadow:0 6px 18px rgba(0,0,0,.25);transform:translate(-50%,-50%)}
+.pool{border:2px dashed transparent;border-radius:12px;padding:6px}
+@media (min-width:900px){
+  .wrap{max-width:1080px;padding:24px 28px 56px}
+  body{font-size:17px}
+  .formula-layout{display:grid;grid-template-columns:1.25fr 1fr;gap:22px;align-items:start}
+  .built{min-height:120px;font-size:21px}
+  .pool{margin-top:0}
+  .tok{font-size:18px;padding:9px 15px}
+  .slot{font-size:19px;min-width:52px;min-height:50px}
+  .frac .slot{font-size:18px}
+  .formula-big{font-size:24px}
+}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+const BANK = {"modules": [{"desc": "三相指标、有效应力、渗透固结、强度、土压力与承载力沉降的核心公式和概念要点。", "id": "soil", "name": "土力学核心公式", "points": [{"body": "e = Vv / Vs", "id": "soil-01", "kind": "formula", "note": "孔隙体积与土粒体积之比，无量纲；e越大土越疏松。", "params": [["e", "孔隙比"], ["Vv", "孔隙体积"], ["Vs", "土粒体积"]], "source": "土力学基本公式（要点版）", "title": "孔隙比定义", "tokenDistractors": ["V", "γ", "w"], "tokens": ["e", "=", "Vv", "Vs"], "verbatim": false, "expr": ["e", "=", ["frac", ["Vv"], ["Vs"]]]}, {"body": "n = Vv / V = e / (1 + e)", "id": "soil-02", "kind": "formula", "note": "孔隙率是孔隙体积占总体积的比例，常用百分数表示。", "params": [["n", "孔隙率"], ["Vv", "孔隙体积"], ["V", "土的总体积"], ["e", "孔隙比"]], "source": "土力学基本公式（要点版）", "title": "孔隙率与孔隙比换算", "tokenDistractors": ["Sr", "ds", "w"], "tokens": ["n", "=", "Vv", "V", "=", "e", "1", "+", "e"], "verbatim": false, "expr": ["n", "=", ["frac", ["Vv"], ["V"]], "=", ["frac", ["e"], ["1", "+", "e"]]]}, {"body": "Sr = Vw / Vv", "id": "soil-03", "kind": "formula", "note": "Sr在0～1之间；Sr=1为饱和土，Sr=0为干土。", "params": [["Sr", "饱和度"], ["Vw", "孔隙中水的体积"], ["Vv", "孔隙体积"]], "source": "土力学基本公式（要点版）", "title": "饱和度定义", "tokenDistractors": ["Vs", "γw", "Ip"], "tokens": ["Sr", "=", "Vw", "Vv"], "verbatim": false, "expr": ["Sr", "=", ["frac", ["Vw"], ["Vv"]]]}, {"body": "w = mw / ms", "id": "soil-04", "kind": "formula", "note": "水的质量与土粒质量之比，常用百分数表示；烘干法测定。", "params": [["w", "含水率"], ["mw", "水的质量"], ["ms", "土粒质量"]], "source": "土力学基本公式（要点版）", "title": "含水率定义", "tokenDistractors": ["Vw", "γd", "e"], "tokens": ["w", "=", "mw", "ms"], "verbatim": false, "expr": ["w", "=", ["frac", ["mw"], ["ms"]]]}, {"body": "γd = γ / (1 + w)", "id": "soil-05", "kind": "formula", "note": "天然重度γ=W/V；干重度是单位体积中土粒的重量，击实控制常用。", "params": [["γd", "干重度"], ["γ", "天然重度"], ["w", "含水率（小数）"]], "source": "土力学基本公式（要点版）", "title": "干重度与天然重度换算", "tokenDistractors": ["γsat", "e", "Sr"], "tokens": ["γd", "=", "γ", "1", "+", "w"], "verbatim": false, "expr": ["γd", "=", ["frac", ["γ"], ["1", "+", "w"]]]}, {"body": "γsat = (ds + e) / (1 + e) · γw", "id": "soil-06", "kind": "formula", "note": "孔隙全部被水充满时的重度；ds为土粒相对密度。", "params": [["γsat", "饱和重度"], ["ds", "土粒相对密度"], ["e", "孔隙比"], ["γw", "水的重度"]], "source": "土力学基本公式（要点版）", "title": "饱和重度", "tokenDistractors": ["γ'", "w", "Sr"], "tokens": ["γsat", "=", "ds", "+", "e", "1", "+", "e", "·", "γw"], "verbatim": false, "expr": ["γsat", "=", ["frac", ["ds", "+", "e"], ["1", "+", "e"]], "·", "γw"]}, {"body": "γ' = γsat − γw", "id": "soil-07", "kind": "formula", "note": "地下水位以下土受浮力作用，计算自重应力时用有效重度。", "params": [["γ'", "有效重度（浮重度）"], ["γsat", "饱和重度"], ["γw", "水的重度"]], "source": "土力学基本公式（要点版）", "title": "有效重度（浮重度）", "tokenDistractors": ["γd", "u", "σ'"], "tokens": ["γ'", "=", "γsat", "−", "γw"], "verbatim": false, "expr": ["γ'", "=", "γsat", "−", "γw"]}, {"body": "γ = ds(1 + w) / (1 + e) · γw", "id": "soil-08", "kind": "formula", "note": "由ds、w、e可求γ，反之可由γ、w、ds求e，是三相换算的枢纽式。", "params": [["γ", "天然重度"], ["ds", "土粒相对密度"], ["w", "含水率（小数）"], ["e", "孔隙比"], ["γw", "水的重度"]], "source": "土力学基本公式（要点版）", "title": "三相指标换算总式（天然重度）", "tokenDistractors": ["Sr", "γ'", "n"], "tokens": ["γ", "=", "ds", "(", "1", "+", "w", ")", "1", "+", "e", "·", "γw"], "verbatim": false, "expr": ["γ", "=", ["frac", ["ds", "(", "1", "+", "w", ")"], ["1", "+", "e"]], "·", "γw"]}, {"body": "Ip = wL − wp", "id": "soil-09", "kind": "formula", "note": "wL为液限、wp为塑限（均去掉百分号的数值）；Ip反映黏性土可塑范围大小。", "params": [["Ip", "塑性指数"], ["wL", "液限"], ["wp", "塑限"]], "source": "土力学基本公式（要点版）", "title": "塑性指数", "tokenDistractors": ["IL", "w", "Sr"], "tokens": ["Ip", "=", "wL", "−", "wp"], "verbatim": false, "expr": ["Ip", "=", "wL", "−", "wp"]}, {"body": "IL = (w − wp) / Ip", "id": "soil-10", "kind": "formula", "note": "判别黏性土软硬状态：IL≤0坚硬，0<IL≤0.25硬塑，0.25<IL≤0.75可塑，0.75<IL≤1软塑，IL>1流塑。", "params": [["IL", "液性指数"], ["w", "天然含水率"], ["wp", "塑限"], ["Ip", "塑性指数"]], "source": "土力学基本公式（要点版）", "title": "液性指数", "tokenDistractors": ["wL", "e", "γd"], "tokens": ["IL", "=", "w", "−", "wp", "Ip"], "verbatim": false, "expr": ["IL", "=", ["frac", ["w", "−", "wp"], ["Ip"]]]}, {"body": "σ' = σ − u", "id": "soil-11", "kind": "formula", "note": "饱和土总应力由有效应力与孔隙水压力共同承担；土的变形与强度由有效应力控制。", "params": [["σ'", "有效应力"], ["σ", "总应力"], ["u", "孔隙水压力"]], "source": "土力学基本原理（要点版）", "title": "有效应力原理", "tokenDistractors": ["τf", "γ'", "k"], "tokens": ["σ'", "=", "σ", "−", "u"], "verbatim": false, "expr": ["σ'", "=", "σ", "−", "u"]}, {"body": "v = k · i", "id": "soil-12", "kind": "formula", "note": "渗透速度与水力梯度成正比，适用于层流状态；流量Q=k·i·A，i=Δh/L。", "params": [["v", "渗透速度（假想平均流速）"], ["k", "渗透系数"], ["i", "水力梯度，i=Δh/L"]], "source": "土力学基本公式（要点版）", "title": "达西定律", "tokenDistractors": ["cv", "Tv", "u"], "tokens": ["v", "=", "k", "·", "i"], "verbatim": false, "expr": ["v", "=", "k", "·", "i"]}, {"body": "Tv = cv · t / H²", "id": "soil-13", "kind": "formula", "note": "H为最长排水距离：单面排水取土层厚度，双面排水取厚度的一半；cv为固结系数。", "params": [["Tv", "时间因数"], ["cv", "固结系数"], ["t", "固结历时"], ["H", "最长排水距离"]], "source": "土力学基本公式（要点版）", "title": "固结时间因数", "tokenDistractors": ["k", "U", "mv"], "tokens": ["Tv", "=", "cv", "·", "t", "H²"], "verbatim": false, "expr": ["Tv", "=", ["frac", ["cv", "·", "t"], ["H²"]]]}, {"blanks": [{"answer": "最终沉降量", "options": ["初始沉降量", "次固结沉降", "最终沉降量", "瞬时沉降量"]}, {"answer": "Tv", "options": ["Tv", "cv", "k", "mv"]}], "body": "固结度U是某时刻沉降量与【最终沉降量】之比，U越大表示固结越接近完成，U与时间因数【Tv】一一对应。", "id": "soil-14", "kind": "cloze", "note": "U=st/s∞；求某时刻沉降先由Tv查U，再乘最终沉降量。", "source": "土力学基本概念（要点版）", "title": "固结度定义", "verbatim": false}, {"body": "τf = c + σ · tanφ", "id": "soil-15", "kind": "formula", "note": "抗剪强度由黏聚力与摩擦力两部分组成，c、φ为总应力强度指标。", "params": [["τf", "抗剪强度"], ["c", "黏聚力"], ["σ", "剪切面上的法向总应力"], ["φ", "内摩擦角"]], "source": "土力学基本公式（要点版）", "title": "库仑抗剪强度公式（总应力）", "tokenDistractors": ["u", "K0", "e"], "tokens": ["τf", "=", "c", "+", "σ", "·", "tanφ"], "verbatim": false, "expr": ["τf", "=", "c", "+", "σ", "·", "tanφ"]}, {"body": "τf = c' + σ' · tanφ'", "id": "soil-16", "kind": "formula", "note": "c'、φ'为有效应力强度指标，与排水条件无关，是长期稳定分析的依据。", "params": [["τf", "抗剪强度"], ["c'", "有效黏聚力"], ["σ'", "剪切面上的法向有效应力"], ["φ'", "有效内摩擦角"]], "source": "土力学基本公式（要点版）", "title": "有效应力抗剪强度公式", "tokenDistractors": ["u", "Ka", "w"], "tokens": ["τf", "=", "c'", "+", "σ'", "·", "tanφ'"], "verbatim": false, "expr": ["τf", "=", "c'", "+", "σ'", "·", "tanφ'"]}, {"body": "Ka = tan²(45° − φ/2)", "id": "soil-17", "kind": "formula", "note": "主动土压力强度ea=γzKa−2c√Ka；墙体离开土体位移达到极限状态时产生。", "params": [["Ka", "主动土压力系数"], ["φ", "土的内摩擦角"]], "source": "土力学基本公式（要点版）", "title": "朗肯主动土压力系数", "tokenDistractors": ["Kp", "K0", "sinφ"], "tokens": ["Ka", "=", "tan²", "(", "45°", "−", "φ", "2", ")"], "verbatim": false, "expr": ["Ka", "=", "tan²", "(", "45°", "−", ["frac", ["φ"], ["2"]], ")"]}, {"body": "Kp = tan²(45° + φ/2)", "id": "soil-18", "kind": "formula", "note": "被动土压力强度ep=γzKp+2c√Kp；Kp远大于Ka，所需墙体位移也大得多。", "params": [["Kp", "被动土压力系数"], ["φ", "土的内摩擦角"]], "source": "土力学基本公式（要点版）", "title": "朗肯被动土压力系数", "tokenDistractors": ["Ka", "K0", "cosφ"], "tokens": ["Kp", "=", "tan²", "(", "45°", "+", "φ", "2", ")"], "verbatim": false, "expr": ["Kp", "=", "tan²", "(", "45°", "+", ["frac", ["φ"], ["2"]], ")"]}, {"body": "K0 = 1 − sinφ'", "id": "soil-19", "kind": "formula", "note": "Jaky经验式，适用于正常固结土；静止土压力强度e0=K0·γz，墙体无位移时产生。", "params": [["K0", "静止土压力系数"], ["φ'", "有效内摩擦角"]], "source": "土力学经验公式（要点版）", "title": "静止土压力系数（经验式）", "tokenDistractors": ["Ka", "tanφ'", "c'"], "tokens": ["K0", "=", "1", "−", "sinφ'"], "verbatim": false, "expr": ["K0", "=", "1", "−", "sinφ'"]}, {"blanks": [{"answer": "基底附加压力", "options": ["基底总压力", "基底自重压力", "基底净反力值", "基底附加压力"]}, {"answer": "压缩模量", "options": ["变形模量", "压缩模量", "弹性模量", "剪切模量"]}], "body": "分层总和法沉降s=ψs·Σ(p0/Esi)(zi·ᾱi−zi−1·ᾱi−1)，其中p0为【基底附加压力】，Esi为第i层土的【压缩模量】，ᾱi为平均附加应力系数。", "id": "soil-20", "kind": "cloze", "note": "ψs为沉降计算经验系数；附加应力随深度衰减，分层求和得总沉降。", "source": "地基沉降计算要点（要点版）", "title": "分层总和法沉降计算", "verbatim": false}, {"blanks": [{"answer": "刚开始出现", "options": ["已经连成一片", "扩展到基底中部", "刚开始出现", "达到最大深度时"]}, {"answer": "b/4", "options": ["b/4", "b/2", "b/3", "b/6"]}], "body": "临塑荷载pcr对应基底边缘塑性区【刚开始出现】；临界荷载p1/4对应塑性区最大深度为【b/4】；极限承载力pu对应地基整体剪切破坏。", "id": "soil-21", "kind": "cloze", "note": "b为基础宽度；三者大小关系为pcr<p1/4<pu。", "source": "土力学基本概念（要点版）", "title": "临塑、临界与极限承载力", "verbatim": false}, {"blanks": [{"answer": "黏聚力项", "options": ["摩擦力项", "孔压项", "浮力项", "黏聚力项"]}, {"answer": "土自重项", "options": ["水压力项", "土自重项", "超载项", "附加应力项"]}], "body": "太沙基条形基础极限承载力pu=c·Nc+q·Nq+0.5γb·Nγ，三项依次为【黏聚力项】、基础两侧超载项和【土自重项】，Nc、Nq、Nγ为承载力系数。", "id": "soil-22", "kind": "cloze", "note": "q为基底平面处基础两侧的超载；公式基于整体剪切破坏假定。", "source": "土力学基本公式（要点版）", "title": "太沙基极限承载力组成", "verbatim": false}, {"answer": 2, "body": "矩形均布荷载角点下的附加应力σz=α·p0，在基底平面处（z=0）角点附加应力系数α=0.25。", "id": "soil-23", "kind": "number", "note": "中心点附加应力用角点法叠加：α中心=4·α角点（小矩形长宽各取一半）。", "options": ["0.20", "0.30", "0.25", "0.50"], "prompt": "矩形均布荷载下，基底平面处（z=0）角点附加应力系数α为多少？", "source": "土力学基本概念（要点版）", "title": "矩形均布荷载角点附加应力系数", "verbatim": false}, {"blanks": [{"answer": "固结不排水", "options": ["固结不排水", "不固结不排水", "固结排水", "不固结排水"]}, {"answer": "不排水抗剪强度", "options": ["有效内摩擦角", "压缩模量", "渗透系数", "不排水抗剪强度"]}], "body": "三轴试验按固结与排水条件分为UU、CU、CD三类，其中【固结不排水】试验测孔隙水压力时可同时得到有效应力强度指标；十字板剪切试验用于原位测定饱和软黏性土的【不排水抗剪强度】。", "id": "soil-24", "kind": "cloze", "note": "UU=不固结不排水，CU=固结不排水，CD=固结排水；选哪种与施工速率及排水条件对应。", "source": "土工试验要点（要点版）", "title": "三轴试验类型与十字板剪切", "verbatim": false}]}, {"desc": "《建筑地基基础设计规范》GB 50007中埋深、承载力修正、基底压力、软弱下卧层、沉降、抗浮与构造要点。", "id": "gb50007", "name": "地基基础 GB 50007", "points": [{"blanks": [{"answer": "0.5m", "options": ["0.3m", "0.8m", "0.5m", "1.0m"]}], "body": "除岩石地基外，基础埋置深度不宜小于【0.5m】；埋深应综合考虑建筑用途、荷载大小与性质、工程地质和水文地质条件、相邻建筑物基础埋深及地基土冻胀和融陷的影响。", "id": "gb50007-01", "kind": "cloze", "note": "埋深自室外设计地面算起；岩石地基可不受此限。", "source": "GB 50007（要点版）", "title": "基础最小埋置深度", "verbatim": false}, {"body": "fa = fak + ηb·γ(b − 3) + ηd·γm(d − 0.5)", "id": "gb50007-02", "kind": "formula", "note": "b<3m取3m、b>6m取6m，d<0.5m取0.5m；γ为基底以下土重度，γm为基底以上土加权平均重度，地下水位以下取有效重度。", "params": [["fa", "修正后的地基承载力特征值"], ["fak", "地基承载力特征值"], ["ηb、ηd", "基础宽度、埋深的承载力修正系数"], ["γ", "基底以下土的重度"], ["γm", "基底以上土的加权平均重度"], ["b、d", "基础底面宽度、埋置深度"]], "source": "GB 50007（要点版）", "title": "地基承载力深宽修正公式", "tokenDistractors": ["pk", "ψs", "K0"], "tokens": ["fa", "=", "fak", "+", "ηb", "·", "γ", "(", "b", "−", "3", ")", "+", "ηd", "·", "γm", "(", "d", "−", "0.5", ")"], "verbatim": false, "expr": ["fa", "=", "fak", "+", "ηb", "·", "γ", "(", "b", "−", "3", ")", "+", "ηd", "·", "γm", "(", "d", "−", "0.5", ")"]}, {"body": "pk = (Fk + Gk) / A", "id": "gb50007-03", "kind": "formula", "note": "验算要求pk≤fa；Fk、Gk均为标准组合值。", "params": [["pk", "基底压力标准值"], ["Fk", "上部结构传至基础顶面的竖向力标准值"], ["Gk", "基础自重和基础上的土重标准值"], ["A", "基础底面面积"]], "source": "GB 50007（要点版）", "title": "轴心荷载基底压力", "tokenDistractors": ["Mk", "W", "fa"], "tokens": ["pk", "=", "Fk", "+", "Gk", "A"], "verbatim": false, "expr": ["pk", "=", ["frac", ["Fk", "+", "Gk"], ["A"]]]}, {"body": "pkmax = (Fk + Gk)/A + Mk/W", "id": "gb50007-04", "kind": "formula", "note": "偏心荷载下基底压力呈梯形分布，pkmin=(Fk+Gk)/A−Mk/W；Mk为作用于基底的力矩标准值，W为基底截面抵抗矩。", "params": [["pkmax", "基底边缘最大压力标准值"], ["Fk+Gk", "基底竖向力标准值"], ["A", "基础底面面积"], ["Mk", "作用于基础底面的力矩标准值"], ["W", "基础底面的截面抵抗矩"]], "source": "GB 50007（要点版）", "title": "偏心荷载基底边缘压力", "tokenDistractors": ["pk", "fa", "ηd"], "tokens": ["pkmax", "=", "Fk", "+", "Gk", "A", "+", "Mk", "W"], "verbatim": false, "expr": ["pkmax", "=", ["frac", ["Fk", "+", "Gk"], ["A"]], "+", ["frac", ["Mk"], ["W"]]]}, {"answer": 0, "body": "偏心荷载作用下，除满足pk≤fa外，基底边缘最大压力还应满足pkmax≤1.2fa。", "id": "gb50007-05", "kind": "number", "note": "两条同时验算：平均压力pk≤fa，边缘最大压力pkmax≤1.2fa。", "options": ["1.2fa", "1.0fa", "1.5fa", "2.0fa"], "prompt": "偏心荷载作用下，基底边缘最大压力pkmax不应超过多少倍的fa？", "source": "GB 50007（要点版）", "title": "偏心荷载基底最大压力限值", "verbatim": false}, {"blanks": [{"answer": "重新分布", "options": ["保持梯形", "变为均匀", "变为抛物线", "重新分布"]}, {"answer": "脱离区", "options": ["塑性区", "脱离区", "持力层", "软弱层"]}], "body": "当偏心距e≤b/6时基底压力为梯形分布且pkmin≥0；当e>b/6时基底压力【重新分布】，基础底面与地基之间出现【脱离区】。", "id": "gb50007-06", "kind": "cloze", "note": "e=Mk/(Fk+Gk)；e=b/6时pkmin=0，压力呈三角形分布。", "source": "GB 50007（要点版）", "title": "偏心距与基底压力分布", "verbatim": false}, {"body": "pkmax = 2(Fk + Gk) / (3·l·a)", "id": "gb50007-07", "kind": "formula", "note": "e>b/6时适用；a为合力作用点至基底最大压力边缘的距离，l为垂直于力矩作用方向的基础底面边长。", "params": [["pkmax", "基底边缘最大压力标准值"], ["Fk+Gk", "基底竖向力标准值"], ["l", "垂直于力矩作用方向的基础底面边长"], ["a", "合力作用点至基底最大压力边缘的距离"]], "source": "GB 50007（要点版）", "title": "大偏心时基底最大压力", "tokenDistractors": ["W", "Mk", "b"], "tokens": ["pkmax", "=", "2", "(", "Fk", "+", "Gk", ")", "3", "·", "l", "·", "a"], "verbatim": false, "expr": ["pkmax", "=", ["frac", ["2", "(", "Fk", "+", "Gk", ")"], ["3", "·", "l", "·", "a"]]]}, {"blanks": [{"answer": "附加压力", "options": ["自重压力", "基底压力", "附加压力", "孔隙水压力"]}, {"answer": "自重压力", "options": ["自重压力", "附加压力", "基底净反力", "浮托力"]}], "body": "持力层下有软弱下卧层时应验算pz+pcz≤faz，其中pz为软弱下卧层顶面处的【附加压力】，pcz为该处土的【自重压力】，faz为软弱下卧层顶面处经深度修正后的地基承载力特征值。", "id": "gb50007-08", "kind": "cloze", "note": "faz只作深度修正（埋深取地面至软弱层顶面），不作宽度修正。", "source": "GB 50007（要点版）", "title": "软弱下卧层验算条件", "verbatim": false}, {"body": "pz = l·b(pk − pc) / [(l + 2z·tanθ)(b + 2z·tanθ)]", "id": "gb50007-09", "kind": "formula", "note": "地基压力扩散角法；pc为基底处土自重压力，z为基底至软弱下卧层顶面的距离，θ为压力扩散角。", "params": [["pz", "软弱下卧层顶面处附加压力标准值"], ["l、b", "矩形基础底面长、宽"], ["pk", "基底压力标准值"], ["pc", "基底处土的自重压力标准值"], ["z", "基底至软弱下卧层顶面的距离"], ["θ", "地基压力扩散角"]], "source": "GB 50007（要点版）", "title": "矩形基础软弱下卧层顶面附加压力", "tokenDistractors": ["pcz", "faz", "ψs"], "tokens": ["pz", "=", "l", "·", "b", "(", "pk", "−", "pc", ")", "(", "l", "+", "2z", "·", "tanθ", ")", "(", "b", "+", "2z", "·", "tanθ", ")"], "verbatim": false, "expr": ["pz", "=", ["frac", ["l", "·", "b", "(", "pk", "−", "pc", ")"], ["(", "l", "+", "2z", "·", "tanθ", ")", "(", "b", "+", "2z", "·", "tanθ", ")"]]]}, {"answer": 3, "body": "地基基础设计等级为甲级、乙级的建筑物，均应按地基变形设计。", "head": "地基基础设计等级为甲级、乙级的建筑物，", "id": "gb50007-10", "kind": "chain", "note": "变形验算以控制沉降量、沉降差、倾斜和局部倾斜为目标。丙级建筑物在规定范围内可不作变形验算，但有特殊情形时仍应作变形验算。", "options": ["可不作变形验算。", "仅按承载力设计即可。", "只验算沉降差一项。", "均应按地基变形设计。"], "source": "GB 50007（要点版）", "tail": "均应按地基变形设计。", "title": "地基变形设计等级要求", "verbatim": false}, {"answer": 1, "body": "地基沉降计算深度zn可按变形比确定：由计算深度向上取厚度Δz的土层计算沉降量Δs'n≤0.025·ΣΔs'i时，zn即为计算深度。", "id": "gb50007-11", "kind": "number", "note": "Δz与基础宽度有关；无相邻荷载影响时，计算深度也可按简化公式估算。", "options": ["0.010倍", "0.025倍", "0.050倍", "0.100倍"], "prompt": "沉降计算深度判据中，Δs'n不应大于总沉降计算值的多少倍？", "source": "GB 50007（要点版）", "title": "沉降计算深度判据", "verbatim": false}, {"blanks": [{"answer": "沉降计算经验系数", "options": ["承载力修正系数", "压力扩散系数", "沉降计算经验系数", "抗浮安全系数"]}, {"answer": "查表", "options": ["查表", "试算", "实测", "估算"]}], "body": "分层总和法最终沉降量s=ψs·s'，ψs为【沉降计算经验系数】，根据地区沉降观测资料及经验确定，无地区经验时按压缩模量当量值【查表】取值。", "id": "gb50007-12", "kind": "cloze", "note": "s'为按分层总和法算得的沉降计算值；压缩模量当量值越大，ψs越小。", "source": "GB 50007（要点版）", "title": "沉降计算经验系数", "verbatim": false}, {"answer": 3, "body": "地下水位以下基础应进行抗浮验算，抗浮稳定性应满足Kw=ΣGk/ΣNw,k≥Kw限值，抗浮稳定安全系数一般情况下可取1.05。", "id": "gb50007-13", "kind": "number", "note": "ΣGk为抗浮力（自重等）标准值之和，ΣNw,k为浮托力标准值之和。", "options": ["1.20", "1.35", "1.50", "1.05"], "prompt": "抗浮稳定安全系数一般情况下可取多少？", "source": "GB 50007（要点版）", "title": "抗浮稳定安全系数", "verbatim": false}, {"answer": 1, "body": "抗浮验算的水位应取建筑物使用期内可能出现的最高水位。", "head": "抗浮验算的水位应取建筑物使用期内", "id": "gb50007-14", "kind": "chain", "note": "施工期结构自重未形成时往往更不利，两个阶段都要验算。还应考虑地下水位变化与施工期、使用期的不利组合。", "options": ["勘察期间的实测水位。", "可能出现的最高水位。", "常年平均地下水位。", "施工降水后的水位。"], "source": "GB 50007（要点版）", "tail": "可能出现的最高水位。", "title": "抗浮水位取值要点", "verbatim": false}, {"body": "zd = z0 · ψzs · ψzw · ψze", "id": "gb50007-15", "kind": "formula", "note": "基础最小埋深dmin=zd−hmax，hmax为基底下允许残留冻土层的最大厚度。", "params": [["zd", "设计冻深"], ["z0", "标准冻深"], ["ψzs", "土的类别对冻深的影响系数"], ["ψzw", "土的冻胀性对冻深的影响系数"], ["ψze", "环境对冻深的影响系数"]], "source": "GB 50007（要点版）", "title": "设计冻深", "tokenDistractors": ["ψs", "ηd", "hmax"], "tokens": ["zd", "=", "z0", "·", "ψzs", "·", "ψzw", "·", "ψze"], "verbatim": false, "expr": ["zd", "=", "z0", "·", "ψzs", "·", "ψzw", "·", "ψze"]}, {"blanks": [{"answer": "冻胀", "options": ["湿陷", "膨胀", "冻胀", "液化"]}, {"answer": "hmax", "options": ["hmax", "z0", "ψze", "dmin"]}], "body": "季节性冻土地区基础埋深应考虑地基土的【冻胀】和融陷；基础最小埋深dmin=zd−【hmax】，即设计冻深减去基底下允许残留冻土层最大厚度。", "id": "gb50007-16", "kind": "cloze", "note": "强冻胀土还要采取换填、保温、排水等防冻害措施。", "source": "GB 50007（要点版）", "title": "冻胀地基基础埋深", "verbatim": false}, {"answer": 3, "body": "地基软弱或荷载较大、独立基础不能满足要求时，可采用条形、筏形或箱形基础。", "head": "地基软弱或荷载较大、独立基础不能满足要求时，", "id": "gb50007-17", "kind": "chain", "note": "筏形基础分平板式和梁板式；箱形基础刚度大、抗震与抗浮性能好。这样可扩大基底面积、增强整体刚度并调整不均匀沉降。", "options": ["应改用无筋扩展基础。", "只需加大基础埋深并按此执行即可。", "应减小基底面积以增压。", "可采用条形、筏形或箱形基础。"], "source": "GB 50007（要点版）", "tail": "可采用条形、筏形或箱形基础。", "title": "基础形式选用要点", "verbatim": false}, {"blanks": [{"answer": "200mm", "options": ["150mm", "200mm", "250mm", "300mm"]}, {"answer": "300mm～500mm", "options": ["200mm～300mm", "400mm～600mm", "300mm～500mm", "500mm～800mm"]}], "body": "钢筋混凝土扩展基础锥形基础的边缘高度不宜小于【200mm】，阶梯形基础的每阶高度宜为【300mm～500mm】；无筋扩展基础台阶宽高比不得超过允许值。", "id": "gb50007-18", "kind": "cloze", "note": "无筋扩展基础靠材料抗压与台阶宽高比控制，不配受力钢筋。", "source": "GB 50007（要点版）", "title": "扩展基础构造要点", "verbatim": false}, {"answer": 0, "body": "钢筋混凝土扩展基础的混凝土强度等级不应低于C20，底板受力钢筋的最小直径不宜小于10mm。", "id": "gb50007-19", "kind": "number", "note": "垫层混凝土强度等级与厚度另有构造规定，施工时不得漏设垫层。", "options": ["C20", "C15", "C25", "C30"], "prompt": "钢筋混凝土扩展基础的混凝土强度等级不应低于多少？", "source": "GB 50007（要点版）", "title": "扩展基础混凝土强度等级", "verbatim": false}, {"answer": 3, "body": "减轻不均匀沉降损害，可设置沉降缝、增强上部结构刚度，并减小或调整基底附加压力。", "head": "减轻不均匀沉降损害，可设置沉降缝、增强上部结构刚度，", "id": "gb50007-20", "kind": "chain", "note": "措施分建筑、结构、施工三类；沉降缝应将建筑物从基础到屋顶全部断开。建筑措施还包括体型力求简单、相邻建筑物保持净距、调整建筑标高等。", "options": ["并加大基底附加压力并复核。", "并取消沉降观测工作。", "并缩小基础底面面积。", "并减小或调整基底附加压力。"], "source": "GB 50007（要点版）", "tail": "并减小或调整基底附加压力。", "title": "减轻不均匀沉降的措施", "verbatim": false}]}, {"desc": "勘察阶段与等级、勘探测试、地下水、岩土分类与特殊性岩土、勘察报告要点。", "id": "gb50021", "name": "岩土工程勘察 GB 50021", "points": [{"blanks": [{"answer": "可行性研究勘察", "options": ["施工图审查勘察", "可行性研究勘察", "竣工验收勘察", "运营维护勘察"]}, {"answer": "初步勘察", "options": ["初步勘察", "方案估算勘察", "招标代理勘察", "质量检测勘察"]}, {"answer": "详细勘察", "options": ["概念设计勘察", "初步设计勘察", "施工组织勘察", "详细勘察"]}], "body": "岩土工程勘察宜分阶段进行，一般可分为【可行性研究勘察】、【初步勘察】和【详细勘察】，必要时还应进行施工勘察。", "id": "gb50021-01", "kind": "cloze", "note": "阶段由粗到细：可研勘察选址比选，初勘初步评价，详勘为施工图设计提供参数；复杂或特殊工程可补施工勘察。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "勘察阶段划分", "verbatim": false}, {"blanks": [{"answer": "工程重要性等级", "options": ["施工难度等级", "工程重要性等级", "投资规模等级", "工期紧迫等级"]}, {"answer": "场地复杂程度等级", "options": ["场地复杂程度等级", "交通便利程度等级", "周边环境等级", "地貌美观程度等级"]}, {"answer": "地基复杂程度等级", "options": ["基础形式等级", "持力层埋深等级", "地下水位等级", "地基复杂程度等级"]}], "body": "岩土工程勘察等级应根据【工程重要性等级】、【场地复杂程度等级】和【地基复杂程度等级】综合划分，分为甲级、乙级和丙级。", "id": "gb50021-02", "kind": "cloze", "note": "三项因素中有一项为一级（复杂/重要）时，勘察等级一般定为甲级；等级决定勘探工作量与深度要求。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "勘察等级的划分依据", "verbatim": false}, {"answer": 1, "body": "详细勘察应针对具体建筑物地基，查明地层结构与岩土性质，为地基基础设计、基坑支护与地下水控制提供所需的岩土参数和建议。", "head": "详细勘察应针对具体建筑物地基，查明地层结构与岩土性质，", "id": "gb50021-03", "kind": "chain", "note": "详勘对应施工图设计阶段，参数要能直接用于承载力、变形、支护与降水设计，这与可研、初勘的任务深度不同。", "options": ["为场地选址比选、区域规划论证提供宏观地质背景和初步意见及建议。", "为地基基础设计、基坑支护与地下水控制提供所需的岩土参数和建议。", "为施工组织设计、材料采购计划提供所需的工程量参数和建议。", "为竣工验收备案、运营维护管理提供所需的检测参数和建议。"], "source": "《岩土工程勘察规范》GB 50021（要点版）", "tail": "为地基基础设计、基坑支护与地下水控制提供所需的岩土参数和建议。", "title": "详细勘察的主要任务", "verbatim": false}, {"blanks": [{"answer": "周边线", "options": ["轴线中点", "周边线", "红线外侧", "绿化边界"]}, {"answer": "角点", "options": ["中心点", "对称点", "角点", "出入口"]}], "body": "详细勘察的勘探点宜按建筑物【周边线】和【角点】布置，高层建筑和需作变形计算的地基应布置控制性勘探孔。", "id": "gb50021-04", "kind": "cloze", "note": "勘探点要控制建筑物轮廓范围内的地层变化；控制性孔更深，用于变形计算与持力层、下卧层评价。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "勘探点布置原则", "verbatim": false}, {"answer": 1, "body": "标准贯入试验采用质量为63.5kg的穿心锤，以76cm的落距自由下落，将贯入器打入土中，记录贯入30cm的锤击数。", "id": "gb50021-05", "kind": "number", "note": "标贯三要素：锤重63.5kg、落距76cm、贯入30cm的击数记为N；注意与轻型动力触探（10kg锤）区分。", "options": ["45.0kg", "63.5kg", "75.0kg", "120kg"], "prompt": "标准贯入试验的穿心锤质量是多少？", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "标准贯入试验锤重", "verbatim": false}, {"blanks": [{"answer": "砂土", "options": ["碎石土", "块石土", "漂石土", "砂土"]}, {"answer": "粉土", "options": ["卵石土", "角砾土", "粉土", "圆砾土"]}], "body": "标准贯入试验适用于【砂土】、【粉土】和一般粘性土，可用于判断砂土的密实度、粘性土的稠度状态等。", "id": "gb50021-06", "kind": "cloze", "note": "标贯对粗颗粒土不适用；碎石类土宜用重型或超重型动力触探，软土宜用十字板或静力触探。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "标准贯入试验适用土类", "verbatim": false}, {"answer": 3, "body": "静力触探适用于软土、一般粘性土、粉土和砂土，可连续测得锥尖阻力与侧壁摩阻力，但不适用于碎石土和密实砂土。", "head": "静力触探适用于软土、一般粘性土、粉土和砂土，可连续测得锥尖阻力与侧壁摩阻力，", "id": "gb50021-07", "kind": "chain", "note": "静探的优势是连续、快速、可分层并估算强度变形参数；遇粗颗粒或密实层易拒探或损坏探头。", "options": ["且特别适用于碎石土和密实砂土。", "但不适用于软土和一般粘性土。", "且特别适用于漂石层和基岩面层。", "但不适用于碎石土和密实砂土。"], "source": "《岩土工程勘察规范》GB 50021（要点版）", "tail": "但不适用于碎石土和密实砂土。", "title": "静力触探的适用范围", "verbatim": false}, {"blanks": [{"answer": "饱和软粘土", "options": ["密实砂土层", "饱和软粘土", "碎石类土层", "风化岩石层"]}, {"answer": "不排水抗剪强度", "options": ["排水抗剪强度", "有效内摩擦角", "压缩模量数值", "不排水抗剪强度"]}], "body": "十字板剪切试验适用于【饱和软粘土】，可在原位测定土的【不排水抗剪强度】及其灵敏度。", "id": "gb50021-08", "kind": "cloze", "note": "软土取样易扰动，十字板原位测不排水强度更可靠，常用于软基稳定与地基处理设计。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "十字板剪切试验用途", "verbatim": false}, {"answer": 3, "body": "浅层平板载荷试验的承压板面积宜为0.25～0.50m²，对软土宜采用较大的承压板面积。", "id": "gb50021-09", "kind": "number", "note": "承压板太小受局部不均匀影响大；软土变形大、强度低，宜用大板以减小尺寸效应偏差。", "options": ["0.05～0.10m²", "0.10～0.20m²", "1.00～2.00m²", "0.25～0.50m²"], "prompt": "浅层平板载荷试验承压板面积宜为多少？", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "浅层平板载荷试验承压板面积", "verbatim": false}, {"blanks": [{"answer": "初见水位", "options": ["初见水位", "承压水位", "抗浮水位", "设计水位"]}, {"answer": "稳定水位", "options": ["最高水位", "最低水位", "稳定水位", "施工水位"]}], "body": "勘探中遇地下水时应量测水位，区分【初见水位】与【稳定水位】；当存在多层含水层时，应采取止水措施分层量测各层水位。", "id": "gb50021-10", "kind": "cloze", "note": "初见水位是刚遇水时的水位，稳定水位是恢复平衡后的水位；多层含水层混测会掩盖承压性与层间水头差。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "地下水位量测", "verbatim": false}, {"answer": 1, "body": "抗浮设计水位应结合场地地下水类型、补给排泄条件、历史最高水位及工程使用期水位变化综合确定，不得简单以勘察期间量测水位代替。", "head": "抗浮设计水位应结合场地地下水类型、补给排泄条件、历史最高水位及工程使用期水位变化综合确定，", "id": "gb50021-11", "kind": "chain", "note": "勘察期水位只是某一时点值，雨季、周边停抽、河水位上涨都可能抬高水位，抗浮须按不利组合取值。", "options": ["可直接以勘察期间量测的最低水位代替。", "不得简单以勘察期间量测水位代替。", "可直接以基坑开挖期间的抽水水位代替。", "应取勘察期间量测水位的平均值来代替。"], "source": "《岩土工程勘察规范》GB 50021（要点版）", "tail": "不得简单以勘察期间量测水位代替。", "title": "抗浮设计水位的确定", "verbatim": false}, {"blanks": [{"answer": "混凝土结构", "options": ["砌体结构", "木结构件", "幕墙结构", "混凝土结构"]}, {"answer": "钢筋混凝土结构中钢筋", "options": ["预应力钢绞线束", "钢筋混凝土结构中钢筋", "钢结构连接螺栓", "地下防水卷材层"]}], "body": "水和土的腐蚀性评价应包括对【混凝土结构】的腐蚀性、对【钢筋混凝土结构中钢筋】的腐蚀性，以及对钢结构的腐蚀性。", "id": "gb50021-12", "kind": "cloze", "note": "三类对象分别评价、分别定级，防护措施随之不同；取水、取土样做腐蚀性分析是详勘常规工作。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "水和土的腐蚀性评价对象", "verbatim": false}, {"answer": 2, "body": "岩石坚硬程度按饱和单轴抗压强度标准值frk划分：frk＞60MPa为坚硬岩，30MPa＜frk≤60MPa为较硬岩。", "id": "gb50021-13", "kind": "number", "note": "坚硬程度五档界限为60、30、15、5MPa：坚硬、较硬、较软、软、极软，记住这组递减界限即可。", "options": ["15MPa", "30MPa", "60MPa", "100MPa"], "prompt": "坚硬岩的饱和单轴抗压强度标准值frk应大于多少？", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "坚硬岩的单轴抗压强度界限", "verbatim": false}, {"blanks": [{"answer": "粉质粘土", "options": ["粉质粘土", "粉土质砂", "砂质粉土", "淤泥质土"]}, {"answer": "粘土", "options": ["粉土", "砂土", "壤土", "粘土"]}], "body": "粘性土的塑性指数Ip大于10，其中10＜Ip≤17者为【粉质粘土】，Ip＞17者为【粘土】。", "id": "gb50021-14", "kind": "cloze", "note": "Ip≤10且粒径大于0.075mm颗粒含量小于50%者为粉土；Ip是粘性土分类的核心指标。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "粘性土按塑性指数分类", "verbatim": false}, {"answer": 2, "body": "自由膨胀率大于或等于40%的粘性土，应判定为膨胀土。", "id": "gb50021-15", "kind": "number", "note": "40%是膨胀土的入门界限，其上再按自由膨胀率大小划分弱、中、强膨胀潜势。", "options": ["20%", "30%", "40%", "60%"], "prompt": "判定为膨胀土的自由膨胀率界限是多少？", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "膨胀土的自由膨胀率界限", "verbatim": false}, {"blanks": [{"answer": "湿陷性黄土", "options": ["湿陷性黄土", "膨胀性粘土", "盐渍化土层", "冻胀性粉土"]}, {"answer": "湿陷变形", "options": ["冻胀变形", "湿陷变形", "膨胀变形", "融沉变形"]}], "body": "湿陷系数δs大于或等于0.015的黄土应判定为【湿陷性黄土】，其工程特性是受水浸湿后在自重或附加压力下产生【湿陷变形】。", "id": "gb50021-16", "kind": "cloze", "note": "δs≥0.015是湿陷性判定的门槛值；湿陷性黄土勘察重点是湿陷类型、等级与处理深度。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "湿陷性黄土的判定", "verbatim": false}, {"answer": 0, "body": "特殊性岩土包括湿陷性土、红粘土、软土、混合土、填土、多年冻土、膨胀岩土、盐渍岩土、风化岩和残积土以及污染土等。", "head": "特殊性岩土包括湿陷性土、红粘土、软土、混合土、填土、多年冻土、", "id": "gb50021-17", "kind": "chain", "note": "特殊性岩土各有专节：识别要点分别是湿陷、胀缩、软弱高压缩、不均匀、冻融、盐胀溶陷、风化不均等。", "options": ["膨胀岩土、盐渍岩土、风化岩和残积土以及污染土等。", "膨胀岩土、盐渍岩土、沉积岩和岩浆岩以及变质岩等。", "普通粘土、粉质粘土、砂质粉土和细砂层以及砾砂等。", "膨胀岩土、盐渍岩土、风化岩和残积土以及普通填土等。"], "source": "《岩土工程勘察规范》GB 50021（要点版）", "tail": "膨胀岩土、盐渍岩土、风化岩和残积土以及污染土等。", "title": "特殊性岩土的种类", "verbatim": false}, {"blanks": [{"answer": "状态", "options": ["成因", "年代", "产状", "状态"]}, {"answer": "风化程度", "options": ["破碎程度", "风化程度", "胶结程度", "磨圆程度"]}], "body": "土的现场描述应包括颜色、【状态】、湿度和包含物等；岩石的描述应包括【风化程度】、坚硬程度、结构构造和矿物成分等。", "id": "gb50021-18", "kind": "cloze", "note": "描述是定名的现场依据：土看状态与湿度，岩看风化与坚硬程度，钻探编录时逐项记录。", "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "岩土的现场描述要点", "verbatim": false}, {"body": "δef = (Vw − V0) / V0 × 100%", "id": "gb50021-19", "kind": "formula", "note": "自由膨胀率是膨胀土判定的基本指标，δef≥40%判定为膨胀土；试验为烘干土样在水中自由膨胀后的体积增量比。", "params": [["δef", "自由膨胀率"], ["Vw", "土样在水中膨胀稳定后的体积"], ["V0", "土样的初始（干土）体积"]], "source": "《岩土工程勘察规范》GB 50021（要点版）", "title": "自由膨胀率", "tokenDistractors": ["δs", "Ip", "wL"], "tokens": ["δef", "=", "Vw", "−", "V0", "V0", "×", "100%"], "verbatim": false, "expr": ["δef", "=", ["frac", ["Vw", "−", "V0"], ["V0"]], "×", "100%"]}, {"answer": 1, "body": "勘察报告的结论与建议应包括场地稳定性和适宜性评价、地基基础方案建议、地下水对工程的影响评价，以及不良地质作用和特殊性岩土的防治建议。", "head": "勘察报告的结论与建议应包括场地稳定性和适宜性评价、地基基础方案建议、地下水对工程的影响评价，", "id": "gb50021-20", "kind": "chain", "note": "报告不止给参数：稳定性与适宜性、基础方案、地下水影响、灾害防治四件事必须给出明确结论。", "options": ["以及施工进度计划安排和工程造价估算建议。", "以及不良地质作用和特殊性岩土的防治建议。", "以及建筑立面造型设计和室内装修方案建议。", "以及周边交通组织方案和市政管线迁改建议。"], "source": "《岩土工程勘察规范》GB 50021（要点版）", "tail": "以及不良地质作用和特殊性岩土的防治建议。", "title": "勘察报告结论与建议的内容", "verbatim": false}]}, {"desc": "桩的分类、单桩承载力公式、负摩阻与群桩效应、布置与沉降、检测与抗拔水平承载要点。", "id": "jgj94", "name": "桩基 JGJ 94", "points": [{"blanks": [{"answer": "摩擦型桩", "options": ["摩擦型桩", "挤土型桩", "灌注型桩", "预制型桩"]}, {"answer": "端承型桩", "options": ["非挤土桩", "部分挤土桩", "扩底型桩", "端承型桩"]}], "body": "桩按承载性状可分为【摩擦型桩】和【端承型桩】，前者包括摩擦桩和端承摩擦桩，后者包括端承桩和摩擦端承桩。", "id": "jgj94-01", "kind": "cloze", "note": "以侧阻为主为摩擦型，以端阻为主为端承型；分类决定承载力计算与沉降控制的侧重点。", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "桩按承载性状分类", "verbatim": false}, {"body": "Quk = Qsk + Qpk", "id": "jgj94-02", "kind": "formula", "note": "单桩竖向极限承载力标准值由总极限侧阻力标准值与总极限端阻力标准值相加；经验参数法中Qsk=uΣqsikli、Qpk=qpkAp。", "params": [["Quk", "单桩竖向极限承载力标准值"], ["Qsk", "总极限侧阻力标准值"], ["Qpk", "总极限端阻力标准值"]], "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "单桩竖向极限承载力标准值", "tokenDistractors": ["Ra", "Qnk", "λ"], "tokens": ["Quk", "=", "Qsk", "+", "Qpk"], "verbatim": false, "expr": ["Quk", "=", "Qsk", "+", "Qpk"]}, {"body": "Ra = Quk / K，K = 2", "id": "jgj94-03", "kind": "formula", "note": "承载力特征值由极限承载力标准值除以安全系数K得到，K取2；设计时应满足荷载效应标准组合下基桩竖向力Nk≤Ra。", "params": [["Ra", "单桩竖向承载力特征值"], ["Quk", "单桩竖向极限承载力标准值"], ["K", "安全系数，取2"]], "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "单桩竖向承载力特征值", "tokenDistractors": ["Qsk", "γ0", "ηc"], "tokens": ["Ra", "=", "Quk", "K"], "verbatim": false, "expr": ["Ra", "=", ["frac", ["Quk"], ["K"]]], "formulaSuffix": "，K = 2"}, {"blanks": [{"answer": "大于", "options": ["小于", "大于", "等于", "远小于"]}, {"answer": "负摩阻力", "options": ["正摩阻力", "端承阻力", "负摩阻力", "水平抗力"]}], "body": "当桩周土的沉降【大于】桩的沉降时，土对桩产生方向向下的摩阻力，称为【负摩阻力】，它相当于施加在桩上的附加荷载。", "id": "jgj94-04", "kind": "cloze", "note": "大面积填土、软土固结、地下水位下降等使土沉降超过桩沉降时出现负摩阻，设计须计入下拉荷载。", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "负摩阻力的产生条件", "verbatim": false}, {"answer": 3, "body": "中性点是桩身沉降与桩周土沉降相等、桩土相对位移为零的深度位置，该处桩身轴力达到最大值。", "head": "中性点是桩身沉降与桩周土沉降相等、桩土相对位移为零的深度位置，", "id": "jgj94-05", "kind": "chain", "note": "中性点以上为负摩阻区、以下为正摩阻区；下拉荷载在中性点处累积最大，桩身强度验算须注意。", "options": ["该处桩身轴力减小为零值。", "该处侧摩阻力达到最大值。", "该处桩端阻力达到最大值。", "该处桩身轴力达到最大值。"], "source": "《建筑桩基技术规范》JGJ 94（要点版）", "tail": "该处桩身轴力达到最大值。", "title": "中性点的含义", "verbatim": false}, {"blanks": [{"answer": "桩周土", "options": ["上部结构", "地下水体", "施工机械", "桩周土"]}, {"answer": "沉降", "options": ["水平位移", "沉降", "上拔量", "倾斜率"]}], "body": "群桩效应是指承台、桩与【桩周土】相互作用，使群桩的侧阻、端阻发挥及【沉降】性状与单桩明显不同的现象。", "id": "jgj94-06", "kind": "cloze", "note": "桩距越小、桩数越多，群桩效应越显著：侧阻与端阻的发挥、沉降量都不能简单按单桩叠加。", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "群桩效应的概念", "verbatim": false}, {"answer": 2, "body": "桩端全断面进入持力层的深度，对于粘性土、粉土不宜小于2d，对于砂土不宜小于1.5d，对于碎石类土不宜小于1d。", "id": "jgj94-07", "kind": "number", "note": "进入深度按土类递减：粘性土粉土2d、砂土1.5d、碎石土1d；存在软弱下卧层时还须验算下卧层承载力。", "options": ["1d", "1.5d", "2d", "3d"], "prompt": "粘性土、粉土中桩端全断面进入持力层的深度不宜小于多少（d为桩径）？", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "桩端进入持力层的深度", "verbatim": false}, {"blanks": [{"answer": "群桩效应", "options": ["群桩效应", "温度效应", "尺寸效应", "时间效应"]}, {"answer": "施工挤土", "options": ["施工噪声", "施工用水", "施工用电", "施工挤土"]}], "body": "确定桩的最小中心距时应考虑【群桩效应】和【施工挤土】的影响，挤土桩的桩距要求大于非挤土桩。", "id": "jgj94-08", "kind": "cloze", "note": "桩距太小会加剧群桩效应、挤土隆起与断桩风险；具体最小中心距按桩型（挤土/部分挤土/非挤土）查表确定。", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "桩的最小中心距原则", "verbatim": false}, {"body": "Tuk = Σ λi qsik ui li", "id": "jgj94-09", "kind": "formula", "note": "抗拔承载力来自桩侧阻力，λi为抗拔系数（小于1），与土类和桩型有关；抗拔验算还须计入桩自重。", "params": [["Tuk", "单桩抗拔极限承载力标准值"], ["λi", "第i层土的抗拔系数"], ["qsik", "第i层土的极限侧阻力标准值"], ["ui", "桩身周长"], ["li", "桩在第i层土中的长度"]], "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "单桩抗拔极限承载力标准值", "tokenDistractors": ["Qpk", "Ap", "Ra"], "tokens": ["Tuk", "=", "Σ", "λi", "qsik", "ui", "li"], "verbatim": false, "expr": ["Tuk", "=", "Σ", "λi", "qsik", "ui", "li"]}, {"answer": 2, "body": "桩基沉降可采用等效作用分层总和法计算，等效作用面位于桩端平面，等效作用面积为承台投影面积。", "head": "桩基沉降可采用等效作用分层总和法计算，", "id": "jgj94-10", "kind": "chain", "note": "等效作用法把群桩等效为桩端平面处的实体基础，再用分层总和法算沉降，并以沉降计算经验系数修正。", "options": ["等效作用面位于承台底面，等效作用面积为桩端总面积。", "等效作用面位于地面标高，等效作用面积为承台投影面积。", "等效作用面位于桩端平面，等效作用面积为承台投影面积。", "等效作用面位于桩端平面，等效作用面积为单桩截面积。"], "source": "《建筑桩基技术规范》JGJ 94（要点版）", "tail": "等效作用面位于桩端平面，等效作用面积为承台投影面积。", "title": "桩基沉降计算的等效作用法", "verbatim": false}, {"answer": 0, "body": "大直径桩是指桩径d大于或等于800mm的桩，其侧阻力与端阻力计算应考虑尺寸效应系数。", "id": "jgj94-11", "kind": "number", "note": "d≥800mm为大直径桩，经验参数法中侧阻、端阻分别乘以尺寸效应系数ψsi、ψp（小于1）。", "options": ["800mm", "500mm", "600mm", "1000mm"], "prompt": "大直径桩的桩径d界限是多少？", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "大直径桩的界定", "verbatim": false}, {"blanks": [{"answer": "桩身完整", "options": ["桩身完整", "桩身断裂", "桩身缩径", "桩身离析"]}, {"answer": "严重缺陷", "options": ["轻微缺陷", "明显缺陷", "严重缺陷", "基本完整"]}], "body": "桩身完整性分为四类：Ⅰ类为【桩身完整】，Ⅱ类为轻微缺陷，Ⅲ类为明显缺陷，Ⅳ类为【严重缺陷】。", "id": "jgj94-12", "kind": "cloze", "note": "完整性分类由低应变等检测判定；Ⅲ、Ⅳ类桩须进一步核查或处理，不能直接作为工程桩使用。", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "桩身完整性分类", "verbatim": false}, {"answer": 0, "body": "工程桩单桩竖向抗压承载力静载检测的数量不应少于总桩数的1%，且不应少于3根。", "id": "jgj94-13", "kind": "number", "note": "静载试验是承载力判定的直接方法，抽检比例虽低但代表性要求高；总桩数少时按不少于3根控制。", "options": ["1%，不少于3根", "2%，不少于3根", "1%，不少于5根", "5%，不少于3根"], "prompt": "工程桩静载检测数量不应少于总桩数的多少，且不少于几根？", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "单桩静载试验检测数量", "verbatim": false}, {"answer": 2, "body": "单桩竖向抗压静载试验宜采用慢速维持荷载法，分级加载并观测桩顶沉降随时间的变化，以确定单桩竖向抗压极限承载力。", "head": "单桩竖向抗压静载试验宜采用慢速维持荷载法，分级加载并观测桩顶沉降随时间的变化，", "id": "jgj94-14", "kind": "chain", "note": "慢速维持荷载法每级荷载维持至沉降相对稳定再加下一级，由荷载—沉降曲线判定极限承载力。", "options": ["以确定桩身混凝土的抗压强度等级。", "以确定单桩水平抗压极限承载力。", "以确定单桩竖向抗压极限承载力。", "以确定桩周土层的渗透系数数值。"], "source": "《建筑桩基技术规范》JGJ 94（要点版）", "tail": "以确定单桩竖向抗压极限承载力。", "title": "单桩竖向静载试验方法", "verbatim": false}, {"blanks": [{"answer": "桩身强度", "options": ["桩端阻力", "桩侧摩阻", "承台厚度", "桩身强度"]}, {"answer": "桩顶约束条件", "options": ["桩顶标高位置", "桩顶约束条件", "桩顶配筋数量", "桩顶混凝土强度"]}], "body": "单桩水平承载力特征值由【桩身强度】、桩侧土的水平抗力以及【桩顶约束条件】共同决定，水平位移允许值是重要的控制指标。", "id": "jgj94-15", "kind": "cloze", "note": "水平承载既可能由桩身开裂、屈服控制，也可能由水平位移超限控制；桩顶铰接与固接结果差别明显。", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "单桩水平承载力的影响因素", "verbatim": false}, {"answer": 3, "body": "采用低应变法检测桩身完整性时，抽检数量不应少于总桩数的20%，且不应少于10根。", "id": "jgj94-16", "kind": "number", "note": "低应变法快速、覆盖面大，用于完整性普查；与静载试验的1%、不少于3根形成对照记忆。", "options": ["10%，不少于10根", "20%，不少于5根", "30%，不少于10根", "20%，不少于10根"], "prompt": "低应变法检测桩身完整性的抽检数量不应少于总桩数的多少，且不少于几根？", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "低应变法检测数量", "verbatim": false}, {"blanks": [{"answer": "摩阻力", "options": ["端阻力", "摩阻力", "浮托力", "水平力"]}, {"answer": "自重", "options": ["配重", "压重", "土重", "自重"]}], "body": "抗拔桩的承载力主要由桩侧【摩阻力】和桩身【自重】提供，群桩抗拔还应验算桩群呈整体破坏时的承载力。", "id": "jgj94-17", "kind": "cloze", "note": "抗拔没有端阻可依靠；桩距较小时土体可能随桩群整体上拔，须按整体破坏模式另行验算。", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "抗拔桩的受力概念", "verbatim": false}, {"answer": 0, "body": "嵌岩桩的单桩竖向极限承载力由桩周土总极限侧阻力与嵌岩段总极限阻力两部分组成，嵌岩段阻力与岩石饱和单轴抗压强度有关。", "head": "嵌岩桩的单桩竖向极限承载力由桩周土总极限侧阻力与嵌岩段总极限阻力两部分组成，", "id": "jgj94-18", "kind": "chain", "note": "嵌岩桩公式为Quk=Qsk+Qrk，Qrk由嵌岩深径比、岩石强度frk和桩端面积决定，嵌岩深度须满足构造要求。", "options": ["嵌岩段阻力与岩石饱和单轴抗压强度有关。", "嵌岩段阻力与桩周土塑性指数大小有关。", "嵌岩段阻力与地下水位升降幅度大小有关。", "嵌岩段阻力与承台混凝土强度等级有关。"], "source": "《建筑桩基技术规范》JGJ 94（要点版）", "tail": "嵌岩段阻力与岩石饱和单轴抗压强度有关。", "title": "嵌岩桩的承载力构成", "verbatim": false}, {"blanks": [{"answer": "非挤土桩", "options": ["非挤土桩", "端承型桩", "摩擦型桩", "嵌岩型桩"]}, {"answer": "挤土桩", "options": ["扩底桩", "挤土桩", "钢管桩", "木桩型"]}], "body": "桩按成桩方法对土的挤压程度可分为【非挤土桩】、部分挤土桩和【挤土桩】，沉管灌注桩与预制实心桩属于挤土桩。", "id": "jgj94-19", "kind": "cloze", "note": "挤土程度影响桩距、施工顺序与对周边环境的影响；钻孔灌注桩为非挤土桩，预应力管桩为部分挤土桩。", "source": "《建筑桩基技术规范》JGJ 94（要点版）", "title": "桩按施工方法的挤土分类", "verbatim": false}, {"answer": 1, "body": "桩的布置应使上部结构荷载合力作用点与桩群形心重合，以减小承台偏心受力并使各桩受力尽量均匀。", "head": "桩的布置应使上部结构荷载合力作用点与桩群形心重合，", "id": "jgj94-20", "kind": "chain", "note": "合力与形心重合是布桩第一原则；偏心不可避免时，须验算偏心荷载下边桩的最大竖向力。", "options": ["以增大承台偏心受力并使边桩受力尽量集中。", "以减小承台偏心受力并使各桩受力尽量均匀。", "以减小桩身配筋数量并使承台厚度尽量减薄。", "以增大桩的最小中心距并使施工挤土尽量明显。"], "source": "《建筑桩基技术规范》JGJ 94（要点版）", "tail": "以减小承台偏心受力并使各桩受力尽量均匀。", "title": "桩群布置的基本原则", "verbatim": false}]}, {"id": "jgj79", "name": "地基处理 JGJ 79", "desc": "换填、强夯、砂石桩、CFG桩、搅拌桩、预压、注浆与复合地基承载力等背诵要点。", "points": [{"id": "jgj79-01", "kind": "cloze", "title": "换填垫层适用土类", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "换填垫层适用于【淤泥、淤泥质土】等浅层软弱地基及不均匀地基的处理。", "blanks": [{"answer": "淤泥、淤泥质土", "options": ["砂卵石、碎石土", "淤泥、淤泥质土", "中密粗砂、砾砂", "坚硬黏土、老黏土"]}], "note": "换填是挖除浅层软弱土、回填压实材料，处理深度有限。"}, {"id": "jgj79-02", "kind": "chain", "title": "强夯法适用土类", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "强夯法适用于处理碎石土、砂土、低饱和度的粉土与黏性土、湿陷性黄土、素填土和杂填土等地基。", "head": "强夯法适用于处理碎石土、砂土、低饱和度的粉土与黏性土、", "tail": "湿陷性黄土、素填土和杂填土等地基。", "options": ["高饱和度淤泥、流塑黏土等地基。", "湿陷性黄土、素填土和杂填土等地基。", "深厚软土、泥炭质土等地基。", "膨胀土、冻胀土等地基。"], "answer": 1, "note": "强夯靠冲击能压密土体，高饱和软土排水慢、效果差，不在常规适用之列。"}, {"id": "jgj79-03", "kind": "formula", "title": "复合地基承载力特征值", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "fspk = m·λ·Ra/Ap + β(1-m)fsk", "note": "第一项是桩的贡献，第二项是桩间土的贡献；λ、β为发挥系数。", "tokens": ["fspk", "=", "m", "·", "λ", "·", "Ra", "Ap", "+", "β", "(", "1", "−", "m", ")", "fsk"], "tokenDistractors": ["Quk", "γ", "K"], "params": [["fspk", "复合地基承载力特征值"], ["m", "面积置换率"], ["λ", "单桩承载力发挥系数"], ["Ra", "单桩竖向承载力特征值"], ["Ap", "桩的截面积"], ["β", "桩间土承载力发挥系数"], ["fsk", "处理后桩间土承载力特征值"]], "expr": ["fspk", "=", "m", "·", "λ", "·", ["frac", ["Ra"], ["Ap"]], "+", "β", "(", "1", "−", "m", ")", "fsk"]}, {"id": "jgj79-04", "kind": "number", "title": "换填垫层厚度范围", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "换填垫层的厚度宜为0.5～3.0m。", "prompt": "换填垫层的厚度宜为多少？", "options": ["0.5～3.0m", "0.2～1.0m", "1.0～5.0m", "3.0～6.0m"], "answer": 0, "note": "太薄扩散与置换作用不足，太厚则开挖回填不经济，应改用其他方法。"}, {"id": "jgj79-05", "kind": "cloze", "title": "CFG桩的构成", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "水泥粉煤灰碎石桩（CFG桩）是由水泥、粉煤灰、碎石、石屑或砂加水拌和形成的高黏结强度桩，与桩间土和【褥垫层】一起构成复合地基。", "blanks": [{"answer": "褥垫层", "options": ["刚性承台", "防水层", "褥垫层", "隔离层"]}], "note": "褥垫层保证桩与桩间土共同受力，是CFG复合地基的关键构造。"}, {"id": "jgj79-06", "kind": "cloze", "title": "水泥土搅拌桩分类", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "水泥土搅拌桩按施工工艺分为【浆液搅拌】和【粉体搅拌】两类。", "blanks": [{"answer": "浆液搅拌", "options": ["浆液搅拌", "高压旋喷", "钻孔灌注", "振动沉管"]}, {"answer": "粉体搅拌", "options": ["压力注浆", "粉体搅拌", "强夯置换", "真空预压"]}], "note": "浆液搅拌喷水泥浆，粉体搅拌喷水泥粉；旋喷、注浆是另外的方法。"}, {"id": "jgj79-07", "kind": "chain", "title": "预压法与排水体", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "预压法适用于处理淤泥质土、淤泥和冲填土等饱和黏性土地基，应设置竖向排水体以加速排水固结。", "head": "预压法适用于处理淤泥质土、淤泥和冲填土等饱和黏性土地基，", "tail": "应设置竖向排水体以加速排水固结。", "options": ["无需排水，靠自重即可快速固结完成。", "应设置竖向排水体以加速排水固结。", "应先强夯击密后再进行预压。", "只适用于非饱和的砂土地基。"], "answer": 1, "note": "饱和黏性土渗透性差，砂井、塑料排水板等竖向排水体缩短排水路径。"}, {"id": "jgj79-08", "kind": "number", "title": "强夯后检测间隔", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "强夯处理后，碎石土和砂土地基的检测间隔时间可取7～14d，粉土和黏性土地基可取14～28d。", "prompt": "强夯处理后，碎石土和砂土地基的检测间隔时间可取多少？", "options": ["1～3d", "3～7d", "7～14d", "28～56d"], "answer": 2, "note": "夯后土体强度随孔隙水压力消散逐步恢复，需等间隔后再检测。"}, {"id": "jgj79-09", "kind": "cloze", "title": "砂石桩的作用机理", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "砂石桩对松散砂土主要起【挤密】作用，对黏性土主要起【置换】作用。", "blanks": [{"answer": "挤密", "options": ["置换", "挤密", "胶结", "排水固结"]}, {"answer": "置换", "options": ["挤密", "胶结", "置换", "化学加固"]}], "note": "砂土靠成桩挤密提高密实度；黏性土挤密效果差，主要靠桩体置换。"}, {"id": "jgj79-10", "kind": "formula", "title": "散体材料桩复合地基承载力", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "fspk = [1 + m(n-1)]fsk", "note": "砂石桩等散体材料桩常用桩土应力比n表达，置换率越大、n越大，承载力提高越多。", "tokens": ["fspk", "=", "[", "1", "+", "m", "(", "n", "−", "1", ")", "]", "fsk"], "tokenDistractors": ["Ra", "β", "λ"], "params": [["fspk", "复合地基承载力特征值"], ["m", "面积置换率"], ["n", "桩土应力比"], ["fsk", "处理后桩间土承载力特征值"]], "expr": ["fspk", "=", "[", "1", "+", "m", "(", "n", "−", "1", ")", "]", "fsk"]}, {"id": "jgj79-11", "kind": "chain", "title": "注浆加固先行试验", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "注浆加固适用于砂土、粉土、黏性土和人工填土等地基，施工前应通过现场试验确定注浆参数并检验加固效果。", "head": "注浆加固适用于砂土、粉土、黏性土和人工填土等地基，", "tail": "施工前应通过现场试验确定注浆参数并检验加固效果。", "options": ["注浆参数可直接套用其他工程经验，并按设计要求执行。", "注浆量越大加固效果必然越好。", "施工前应通过现场试验确定注浆参数并检验加固效果。", "注浆后无需检验即可进行基础施工。"], "answer": 2, "note": "注浆效果受土层渗透性影响大，必须先试验定参数、后检验效果。"}, {"id": "jgj79-12", "kind": "cloze", "title": "复合地基承载力确定", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "复合地基承载力特征值应通过【复合地基静载荷试验】确定，单桩承载力应通过【单桩静载荷试验】确定。", "blanks": [{"answer": "复合地基静载荷试验", "options": ["复合地基静载荷试验", "标准贯入试验", "十字板剪切试验", "室内压缩试验"]}, {"answer": "单桩静载荷试验", "options": ["动力触探试验", "单桩静载荷试验", "波速测试试验", "静力触探试验"]}], "note": "承载力以静载荷试验为准，其他原位测试多作辅助评价。"}, {"id": "jgj79-13", "kind": "number", "title": "CFG桩复合载荷试验数量", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "CFG桩复合地基载荷试验的检验数量为总桩数的0.5%～1%，且每个单体工程不应少于3点。", "prompt": "CFG桩每个单体工程的复合地基载荷试验不应少于几点？", "options": ["1点", "2点", "3点", "5点"], "answer": 2, "note": "记住下限3点，并与0.5%～1%的比例要求取大者。"}, {"id": "jgj79-14", "kind": "cloze", "title": "锚杆静压桩用途", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "锚杆静压桩适用于既有建筑物的地基加固与【纠偏】，施工时利用建筑物自重作为压桩反力。", "blanks": [{"answer": "纠偏", "options": ["拆除", "扩建", "防水", "纠偏"]}], "note": "锚杆静压、微型桩等常用于既有建筑加固、托换与纠偏，场地受限时优势明显。"}, {"id": "jgj79-15", "kind": "chain", "title": "堆载预压加荷控制", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "堆载预压处理地基时，应控制加荷速率，使地基强度增长与荷载增加相适应，避免地基失稳。", "head": "堆载预压处理地基时，应控制加荷速率，", "tail": "使地基强度增长与荷载增加相适应，避免地基失稳。", "options": ["一次堆载到设计荷载以缩短工期。", "加荷越快，固结完成得越早。", "只控制总荷载，不必控制加荷速率并满足构造要求。", "使地基强度增长与荷载增加相适应，避免地基失稳。"], "answer": 3, "note": "软土强度靠固结逐步增长，加荷太快会先剪切破坏。"}, {"id": "jgj79-16", "kind": "formula", "title": "水泥土搅拌桩单桩承载力（桩身强度）", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "Ra = η·fcu·Ap", "note": "单桩承载力取桩身强度与桩周土层提供承载力二者中的较小值，此式为桩身强度控制项。", "tokens": ["Ra", "=", "η", "·", "fcu", "·", "Ap"], "tokenDistractors": ["m", "β", "n"], "params": [["Ra", "单桩竖向承载力特征值"], ["η", "桩身强度折减系数"], ["fcu", "水泥土试块抗压强度平均值"], ["Ap", "桩的截面积"]], "expr": ["Ra", "=", "η", "·", "fcu", "·", "Ap"]}, {"id": "jgj79-17", "kind": "cloze", "title": "强夯的振动限制", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "强夯施工对邻近建筑物产生振动影响时，应采取【隔振或防振】措施，并监测振动影响。", "blanks": [{"answer": "隔振或防振", "options": ["加速夯击", "隔振或防振", "加大夯距", "夜间施工"]}], "note": "开挖隔振沟等是常用防振手段，邻近建筑敏感时甚至需改用其他方法。"}, {"id": "jgj79-18", "kind": "number", "title": "CFG桩桩径", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "CFG桩的桩径宜取350～600mm。", "prompt": "CFG桩的桩径宜取多少？", "options": ["150～250mm", "800～1200mm", "1500～2000mm", "350～600mm"], "answer": 3, "note": "CFG桩属小直径桩，靠复合地基共同受力，而非单桩承重。"}, {"id": "jgj79-19", "kind": "chain", "title": "处理后检验与下道工序", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "地基处理后应进行质量检验，检验结果满足设计要求后，方可进行下一道工序施工。", "head": "地基处理后应进行质量检验，", "tail": "检验结果满足设计要求后，方可进行下一道工序施工。", "options": ["检验结果满足设计要求后，方可进行下一道工序施工。", "可先进行基础施工，检验随后补做。", "只检验施工记录，不必检验处理效果。", "检验不合格时可降低设计要求使用。"], "answer": 0, "note": "处理效果检验是隐蔽工程把关环节，未达标不得进入下道工序。"}, {"id": "jgj79-20", "kind": "cloze", "title": "换填垫层材料要求", "source": "《建筑地基处理技术规范》JGJ 79（要点版）", "verbatim": false, "body": "垫层材料可选用砂石、粉质黏土、灰土、粉煤灰、矿渣等，不得含有植物残体、【垃圾】等杂质。", "blanks": [{"answer": "垃圾", "options": ["碎石", "砂粒", "黏粒", "垃圾"]}], "note": "有机杂质会降低压实质量并引起后期沉降，垫层材料须洁净。"}]}, {"id": "gb50330", "name": "边坡工程 GB 50330", "desc": "边坡破坏模式、稳定性分析、支挡结构、排水防护与滑坡防治等背诵要点。", "points": [{"id": "gb50330-01", "kind": "cloze", "title": "边坡破坏模式", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "土质边坡破坏多呈【圆弧滑动】，岩质边坡破坏多沿结构面呈【平面或折线滑动】。", "blanks": [{"answer": "圆弧滑动", "options": ["圆弧滑动", "平面滑动", "倾倒破坏", "溃屈破坏"]}, {"answer": "平面或折线滑动", "options": ["圆弧滑动", "平面或折线滑动", "整体沉降", "渗透破坏"]}], "note": "破坏模式决定稳定性分析方法：圆弧法对土坡，平面/折线法对结构面控制的岩坡。"}, {"id": "gb50330-02", "kind": "chain", "title": "稳定性分析方法选择", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "土质边坡和较大规模的碎裂结构岩质边坡宜采用圆弧滑动法，结构面控制的岩质边坡宜采用平面或折线滑动法。", "head": "土质边坡和较大规模的碎裂结构岩质边坡宜采用圆弧滑动法，", "tail": "结构面控制的岩质边坡宜采用平面或折线滑动法。", "options": ["结构面控制的岩质边坡宜采用平面或折线滑动法。", "结构面控制的岩质边坡也宜采用圆弧滑动法并复核。", "所有边坡均宜采用平面滑动法。", "岩质边坡不必验算沿结构面的滑动。"], "answer": 0, "note": "方法随破坏模式选：圆弧—土质/碎裂岩质，平面/折线—结构面控制。"}, {"id": "gb50330-03", "kind": "formula", "title": "边坡稳定性系数定义", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "Ks = 抗滑力 / 下滑力", "note": "Ks大于1表示抗滑力占优，设计要求Ks不小于规定的最小值并留有裕度。", "tokens": ["Ks", "=", "抗滑力", "下滑力"], "tokenDistractors": ["Ea", "γ", "Ka"], "params": [["Ks", "边坡稳定性系数"], ["抗滑力", "滑面上的抗滑力（力矩）"], ["下滑力", "滑面上的下滑力（力矩）"]], "expr": ["Ks", "=", ["frac", ["抗滑力"], ["下滑力"]]]}, {"id": "gb50330-04", "kind": "number", "title": "一级边坡稳定性系数要求", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "一般工况下，一级边坡的稳定性系数不应小于1.35，二级不应小于1.30，三级不应小于1.25。", "prompt": "一般工况下，一级边坡的稳定性系数不应小于多少？", "options": ["1.05", "1.15", "1.25", "1.35"], "answer": 3, "note": "安全等级越高，要求稳定性系数越大：一级1.35、二级1.30、三级1.25。"}, {"id": "gb50330-05", "kind": "cloze", "title": "边坡安全等级划分依据", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "边坡工程安全等级应根据边坡破坏后果的【严重程度】、边坡类型和边坡高度等因素综合确定。", "blanks": [{"answer": "严重程度", "options": ["施工难度", "占地面积", "严重程度", "开挖方式"]}], "note": "后果越严重、边坡越高，安全等级越高，稳定性系数要求也越高。"}, {"id": "gb50330-06", "kind": "cloze", "title": "抗滑桩受力机理", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "抗滑桩穿过滑面并锚固于稳定地层，依靠桩身【抗弯】和【抗剪】能力抵抗滑坡推力。", "blanks": [{"answer": "抗弯", "options": ["抗弯", "抗拉", "抗扭", "抗压"]}, {"answer": "抗剪", "options": ["抗浮", "抗剪", "抗渗", "抗冻"]}], "note": "抗滑桩是受弯剪的支挡构件，桩底必须嵌入滑面以下稳定地层。"}, {"id": "gb50330-07", "kind": "chain", "title": "锚杆挡墙构成与锚固", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "锚杆（索）挡墙由锚杆、立柱和挡板等组成，锚杆锚固段应置于稳定岩土层中并施加预应力。", "head": "锚杆（索）挡墙由锚杆、立柱和挡板等组成，", "tail": "锚杆锚固段应置于稳定岩土层中并施加预应力。", "options": ["锚杆锚固段可置于滑动体中。", "锚杆无需预应力即可发挥作用并满足构造要求。", "挡板单独即可抵抗全部土压力。", "锚杆锚固段应置于稳定岩土层中并施加预应力。"], "answer": 3, "note": "锚固段落在稳定层、自由段跨过潜在滑面，预应力主动约束坡体。"}, {"id": "gb50330-08", "kind": "number", "title": "挡墙泄水孔间距", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "挡墙泄水孔的间距宜取2～3m，并应设置反滤层。", "prompt": "挡墙泄水孔的间距宜取多少？", "options": ["0.5～1m", "2～3m", "4～6m", "8～10m"], "answer": 1, "note": "泄水孔疏排墙后积水、减小水压力，反滤层防止细颗粒流失堵塞。"}, {"id": "gb50330-09", "kind": "cloze", "title": "重力式挡墙机理", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "重力式挡墙依靠墙身【自重】抵抗墙后【土压力】，适用于高度较低、基础条件较好的边坡。", "blanks": [{"answer": "自重", "options": ["自重", "锚固力", "桩身强度", "预应力"]}, {"answer": "土压力", "options": ["风荷载", "土压力", "地震波", "浮力"]}], "note": "墙体越重、基底摩擦越大，抗滑移与抗倾覆能力越强。"}, {"id": "gb50330-10", "kind": "formula", "title": "主动土压力系数（朗肯）", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "Ka = tan²(45° - φ/2)", "note": "φ越大Ka越小；被动土压力系数则为tan²(45°+φ/2)，注意符号区别。", "tokens": ["Ka", "=", "tan²", "(", "45°", "−", "φ", "2", ")"], "tokenDistractors": ["Kp", "c", "γ"], "params": [["Ka", "主动土压力系数"], ["φ", "土的内摩擦角"]], "expr": ["Ka", "=", "tan²", "(", "45°", "−", ["frac", ["φ"], ["2"]], ")"]}, {"id": "gb50330-11", "kind": "chain", "title": "滑坡防治综合治理", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "滑坡防治应以排水、减载、支挡等综合治理为主，并应避免在滑坡体上随意堆载和切坡。", "head": "滑坡防治应以排水、减载、支挡等综合治理为主，", "tail": "并应避免在滑坡体上随意堆载和切坡。", "options": ["并可在滑坡体后缘随意堆载按要求执行。", "切坡减载时应先切滑坡前缘。", "并应避免在滑坡体上随意堆载和切坡。", "只支挡不排水即可根治滑坡。"], "answer": 2, "note": "堆载加重下滑力、切坡削弱抗滑段，都会恶化滑坡稳定性。"}, {"id": "gb50330-12", "kind": "cloze", "title": "边坡排水布置", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "边坡坡顶应设置【截水沟】拦截地表水，坡体内地下水可采用【盲沟】等疏排。", "blanks": [{"answer": "截水沟", "options": ["截水沟", "泄水孔", "盲沟", "沉砂池"]}, {"answer": "盲沟", "options": ["截水沟", "排水沟", "盲沟", "跌水井"]}], "note": "地表水靠截、排，地下水靠盲沟、泄水孔疏排，水是边坡失稳的主因之一。"}, {"id": "gb50330-13", "kind": "number", "title": "锚杆自由段长度", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "边坡锚杆自由段长度不应小于5m。", "prompt": "边坡锚杆自由段长度不应小于多少？", "options": ["2m", "3m", "5m", "8m"], "answer": 2, "note": "自由段保证锚固段深入稳定层，并使预应力有效传递。"}, {"id": "gb50330-14", "kind": "cloze", "title": "坡面防护定位", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "坡面防护可采用喷射混凝土、锚喷、格构、植被防护等，但防护措施不能代替【支挡结构】的整体稳定作用。", "blanks": [{"answer": "支挡结构", "options": ["排水系统", "监测系统", "截水沟", "支挡结构"]}], "note": "防护防风化、冲刷与局部掉块；整体滑动稳定须靠支挡与稳定性验算。"}, {"id": "gb50330-15", "kind": "chain", "title": "稳定性计算工况", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "边坡稳定性计算应考虑自重、地下水、地震等作用，并按最不利工况组合验算稳定性系数。", "head": "边坡稳定性计算应考虑自重、地下水、地震等作用，", "tail": "并按最不利工况组合验算稳定性系数。", "options": ["只按自重工况验算即可。", "并按最不利工况组合验算稳定性系数。", "地下水对稳定性没有影响。", "地震工况要求比一般工况更严。"], "answer": 1, "note": "一般工况、暴雨/地下水、地震等工况分别验算，取最不利者控制。"}, {"id": "gb50330-16", "kind": "formula", "title": "主动土压力合力（无黏性土）", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "Ea = ½·γ·H²·Ka", "note": "土压力沿墙高呈三角形分布，合力与H²成正比，作用点在墙底以上H/3处。", "tokens": ["Ea", "=", "1", "2", "·", "γ", "·", "H²", "·", "Ka"], "tokenDistractors": ["Kp", "c", "Ks"], "params": [["Ea", "主动土压力合力"], ["γ", "土的重度"], ["H", "挡墙高度"], ["Ka", "主动土压力系数"]], "expr": ["Ea", "=", ["frac", ["1"], ["2"]], "·", "γ", "·", "H²", "·", "Ka"]}, {"id": "gb50330-17", "kind": "cloze", "title": "滑坡变形迹象", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "滑坡体后缘常出现【拉张裂缝】，前缘常出现【隆起】等变形迹象。", "blanks": [{"answer": "拉张裂缝", "options": ["拉张裂缝", "剪切裂缝", "干缩裂缝", "沉降裂缝"]}, {"answer": "隆起", "options": ["沉陷", "隆起", "冲刷", "液化"]}], "note": "后缘拉裂、前缘隆起是滑坡蠕动变形的典型识别标志。"}, {"id": "gb50330-18", "kind": "number", "title": "挡墙泄水孔直径", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "挡墙泄水孔的直径不应小于100mm。", "prompt": "挡墙泄水孔的直径不应小于多少？", "options": ["50mm", "100mm", "200mm", "300mm"], "answer": 1, "note": "孔径太小易堵塞，泄水孔还应配合反滤层与排水层使用。"}, {"id": "gb50330-19", "kind": "chain", "title": "抗滑桩布置与嵌固", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "抗滑桩应布置在滑坡推力较大、滑体厚度较薄的部位，桩底应嵌入稳定地层并满足锚固深度要求。", "head": "抗滑桩应布置在滑坡推力较大、滑体厚度较薄的部位，", "tail": "桩底应嵌入稳定地层并满足锚固深度要求。", "options": ["桩底停留在滑面处即可。", "抗滑桩宜布置在滑坡前缘抗滑段外并复核。", "桩间距越大支挡效果越好。", "桩底应嵌入稳定地层并满足锚固深度要求。"], "answer": 3, "note": "桩身必须跨过滑面并锚入稳定层，才能把推力传到稳定地层。"}, {"id": "gb50330-20", "kind": "cloze", "title": "边坡变形监测", "source": "《建筑边坡工程技术规范》GB 50330（要点版）", "verbatim": false, "body": "边坡工程应进行变形监测，监测内容主要包括【水平位移】和【竖向位移】，并根据监测结果及时预警。", "blanks": [{"answer": "水平位移", "options": ["水平位移", "温度变化", "含水量", "孔隙率"]}, {"answer": "竖向位移", "options": ["风速", "噪声", "照度", "竖向位移"]}], "note": "位移速率突增是失稳前兆，监测与预警是边坡工程的重要环节。"}]}, {"id": "jgj120", "name": "基坑支护 JGJ 120", "desc": "支护结构选型、土压力、稳定性验算、地下水控制与监测的条文要点。", "points": [{"id": "jgj120-01", "kind": "cloze", "title": "支护结构选型原则", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "支护结构选型应综合考虑基坑深度、土的性状及【地下水条件】、基坑周边环境对基坑变形的承受能力及支护结构失效的后果、主体地下结构和基础形式及其施工方法、【施工场地条件】及施工季节等因素。", "blanks": [{"answer": "地下水条件", "options": ["土层渗透系数", "地下水条件", "土的含水率", "地下水化学成分"]}, {"answer": "施工场地条件", "options": ["施工机械型号", "施工人员数量", "施工场地条件", "施工工期安排"]}], "note": "选型不是只看深度：水、周边环境变形承受能力、主体结构与施工条件都要纳入。"}, {"id": "jgj120-02", "kind": "cloze", "title": "排桩支护与截水", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "排桩支护由排桩和冠梁等组成；当基坑侧壁存在地下水且需要控制水位时，排桩宜与【截水帷幕】配合使用，桩间土应采取【防护措施】防止流失。", "blanks": [{"answer": "截水帷幕", "options": ["降水井群", "回灌井群", "截水帷幕", "集水明排"]}, {"answer": "防护措施", "options": ["防护措施", "加固措施", "监测措施", "排水措施"]}], "note": "排桩本身挡土不止水，有地下水时靠截水帷幕挡水，桩间土要防流失。"}, {"id": "jgj120-03", "kind": "cloze", "title": "地下连续墙特点", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "地下连续墙刚度大、整体性好，兼具【挡土】与【截水】作用，适用于深基坑及周边环境保护要求较高的工程，但施工需要专用设备、造价相对较高。", "blanks": [{"answer": "挡土", "options": ["挡土", "承重", "抗浮", "隔振"]}, {"answer": "截水", "options": ["排水", "截水", "降水", "回灌"]}], "note": "地连墙一墙两用：挡土加截水，适合深基坑和环境敏感地段。"}, {"id": "jgj120-04", "kind": "cloze", "title": "土钉墙组成", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "土钉墙由密集的【土钉】、【喷射混凝土面层】和被加固的原位土体共同工作，依靠土钉与土体之间的黏结与摩擦形成复合土体来保持边坡稳定。", "blanks": [{"answer": "土钉", "options": ["锚杆", "土钉", "支撑", "桩体"]}, {"answer": "喷射混凝土面层", "options": ["现浇混凝土板", "预制混凝土板", "喷射混凝土面层", "水泥土搅拌桩"]}], "note": "土钉墙三要素：土钉、喷射混凝土面层、被加固土体。"}, {"id": "jgj120-05", "kind": "cloze", "title": "锚杆的组成", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "锚杆由【锚头】、【自由段】和【锚固段】组成：自由段将拉力传递到深部稳定土层，锚固段通过注浆体与土体之间的黏结提供抗拔力。", "blanks": [{"answer": "锚头", "options": ["锚头", "冠梁", "围檩", "腰梁"]}, {"answer": "自由段", "options": ["自由段", "锚固段", "过渡段", "扩体段"]}, {"answer": "锚固段", "options": ["自由段", "连接段", "锚固段", "张拉段"]}], "note": "记住分工：自由段传力、锚固段抗拔、锚头锁定。"}, {"id": "jgj120-06", "kind": "cloze", "title": "内支撑体系组成", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "内支撑支护体系由支护桩（墙）、【围檩】、支撑构件和【立柱】等组成，支撑构件可采用钢筋混凝土支撑或钢支撑，施工中应遵循先撑后挖的原则。", "blanks": [{"answer": "围檩", "options": ["冠梁", "围檩", "腰梁", "压顶梁"]}, {"answer": "立柱", "options": ["立柱", "立杆", "支柱", "托柱"]}], "note": "内支撑传力路径：桩墙→围檩→支撑构件，立柱支承支撑自重。"}, {"id": "jgj120-07", "kind": "cloze", "title": "重力式水泥土墙", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "重力式水泥土墙由【水泥土搅拌桩】相互搭接形成整体墙体，主要依靠墙体【自重】和刚度抵抗侧向土压力，适用于软土地区开挖深度不大的基坑。", "blanks": [{"answer": "水泥土搅拌桩", "options": ["高压旋喷桩", "水泥土搅拌桩", "预制混凝土桩", "钻孔灌注桩"]}, {"answer": "自重", "options": ["自重", "锚固力", "支撑力", "土钉拉力"]}], "note": "重力式墙靠自重抗倾覆抗滑移，深度大时不适用。"}, {"id": "jgj120-08", "kind": "cloze", "title": "地下水控制方法", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "基坑地下水控制方法主要包括【降水】、【截水】和【回灌】，应根据工程地质与水文地质条件、周边环境要求合理选用，必要时组合使用。", "blanks": [{"answer": "降水", "options": ["降水", "排水", "集水", "导水"]}, {"answer": "截水", "options": ["止水", "截水", "防水", "堵水"]}, {"answer": "回灌", "options": ["回填", "回灌", "回压", "回流"]}], "note": "地下水控制三板斧：降水、截水、回灌，可组合。"}, {"id": "jgj120-09", "kind": "chain", "title": "水土分算与合算", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "计算作用在支护结构上的土压力时，地下水位以下土层的水土压力计算方式应结合土的渗透性确定：渗透性较强的砂性土宜采用水土分算，渗透性较弱的黏性土可采用水土合算。", "head": "计算作用在支护结构上的土压力时，地下水位以下土层的水土压力计算方式应结合土的渗透性确定：", "tail": "渗透性较强的砂性土宜采用水土分算，渗透性较弱的黏性土可采用水土合算。", "options": ["渗透性较强的砂性土宜采用水土合算，渗透性较弱的黏性土可采用水土分算。", "无论土的渗透性如何，地下水位以下均应采用水土分算计算土压力。", "无论土的渗透性如何，地下水位以下均应采用水土合算计算土压力。", "渗透性较强的砂性土宜采用水土分算，渗透性较弱的黏性土可采用水土合算。"], "answer": 3, "note": "砂土分算、黏土可合算，关键看渗透性。"}, {"id": "jgj120-10", "kind": "chain", "title": "稳定性验算类型", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "支护结构设计除承载力和变形验算外，还应进行稳定性验算，主要包括：整体滑动稳定性、抗隆起稳定性、抗倾覆稳定性以及地下水渗流作用下的抗渗流（流土、管涌）稳定性验算。", "head": "支护结构设计除承载力和变形验算外，还应进行稳定性验算，主要包括：", "tail": "整体滑动稳定性、抗隆起稳定性、抗倾覆稳定性以及地下水渗流作用下的抗渗流（流土、管涌）稳定性验算。", "options": ["整体滑动稳定性、抗隆起稳定性、抗倾覆稳定性以及地下水渗流作用下的抗渗流（流土、管涌）稳定性验算。", "整体滑动稳定性、抗隆起稳定性、抗倾覆稳定性以及支护结构自身的抗弯和抗剪承载力验算，并按设计要求执行。", "整体滑动稳定性、抗隆起稳定性、抗滑移稳定性以及地下水渗流作用下的抗浮稳定性验算。", "整体滑动稳定性、抗隆起稳定性、抗倾覆稳定性以及基坑周边建筑物的沉降变形验算。"], "answer": 0, "note": "稳定性四验算：整体、隆起、倾覆、渗流。"}, {"id": "jgj120-11", "kind": "chain", "title": "基坑监测要点", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "基坑工程施工应实施信息化施工，监测内容通常包括支护结构水平位移、周边建筑物与地面沉降、地下水位变化等，并将监测结果与预警值比较，发现异常时及时采取加固、回填反压等应急措施。", "head": "基坑工程施工应实施信息化施工，监测内容通常包括支护结构水平位移、周边建筑物与地面沉降、地下水位变化等，", "tail": "并将监测结果与预警值比较，发现异常时及时采取加固、回填反压等应急措施。", "options": ["并将监测结果与设计值比较，发现异常时在基坑开挖完成后统一进行处理。", "并将监测结果与预警值比较，发现异常时应加快开挖进度以缩短暴露时间。", "并将监测结果与预警值比较，发现异常时及时采取加固、回填反压等应急措施。", "并将监测结果与初始值比较，发现异常时仅需加密监测频率、无需其他处置措施。"], "answer": 2, "note": "监测的目的是预警和应急，不是事后记录。"}, {"id": "jgj120-12", "kind": "chain", "title": "降水与周边沉降", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "基坑降水会降低周边地下水位，可能引起周边地面和建筑物沉降，当降水对周边环境影响较大时，应采用截水帷幕减小降水影响范围，必要时设置回灌井维持坑外水位。", "head": "基坑降水会降低周边地下水位，可能引起周边地面和建筑物沉降，", "tail": "当降水对周边环境影响较大时，应采用截水帷幕减小降水影响范围，必要时设置回灌井维持坑外水位。", "options": ["当降水对周边环境影响较大时，应加大降水强度以尽快疏干坑内地下水。", "当降水对周边环境影响较大时，应停止一切降水措施、改用坑内明排集水。", "当降水对周边环境影响较大时，应在坑外设置降水井同步降低坑外水位。", "当降水对周边环境影响较大时，应采用截水帷幕减小降水影响范围，必要时设置回灌井维持坑外水位。"], "answer": 3, "note": "坑外保水靠截水加回灌，防止降水沉降。"}, {"id": "jgj120-13", "kind": "chain", "title": "土钉与锚杆受力区别", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "土钉与锚杆的受力机理不同：土钉一般全长与土体黏结、不施加预应力，属于被动受力；锚杆设有自由段并施加预应力，属于主动受力。", "head": "土钉与锚杆的受力机理不同：", "tail": "土钉一般全长与土体黏结、不施加预应力，属于被动受力；锚杆设有自由段并施加预应力，属于主动受力。", "options": ["土钉一般全长与土体黏结、不施加预应力，属于被动受力；锚杆设有自由段并施加预应力，属于主动受力。", "土钉一般全长与土体黏结并施加预应力，属于主动受力；锚杆设有自由段、不施加预应力，属于被动受力。", "土钉与锚杆均设有自由段并施加预应力，区别仅在于杆体材料和施工工艺不同。", "土钉与锚杆均全长与土体黏结、不施加预应力，区别仅在于设置密度和倾角不同。"], "answer": 0, "note": "土钉被动、锚杆主动，这是最核心的区别。"}, {"id": "jgj120-14", "kind": "number", "title": "支护结构重要性系数（一级）", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "支护结构重要性系数γ0应按基坑安全等级取值：安全等级为一级时，γ0不应小于1.1。", "prompt": "安全等级为一级的基坑，支护结构重要性系数γ0不应小于多少？", "options": ["0.9", "1.0", "1.1", "1.2"], "answer": 2, "note": "一级1.1、二级1.0、三级0.9，成组记忆。"}, {"id": "jgj120-15", "kind": "number", "title": "支护结构重要性系数（三级）", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "支护结构重要性系数γ0应按基坑安全等级取值：安全等级为三级时，γ0不应小于0.9。", "prompt": "安全等级为三级的基坑，支护结构重要性系数γ0不应小于多少？", "options": ["0.8", "0.9", "1.0", "1.1"], "answer": 1, "note": "一级1.1、二级1.0、三级0.9，成组记忆。"}, {"id": "jgj120-16", "kind": "number", "title": "支护结构设计使用期限", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "支护结构是临时结构，但其设计使用期限不应小于1年；当支护结构兼作主体结构的一部分时，应按主体结构要求确定使用期限。", "prompt": "一般基坑支护结构的设计使用期限不应小于多少？", "options": ["半年", "1年", "2年", "5年"], "answer": 1, "note": "临时结构也有最低期限：不少于1年。"}, {"id": "jgj120-17", "kind": "number", "title": "锚杆倾角", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "锚杆倾角宜为15°～25°，倾角过小注浆质量不易保证，倾角过大则水平分力减小、锚固效率降低。", "prompt": "锚杆倾角宜取的范围是？", "options": ["5°～10°", "10°～15°", "30°～45°", "15°～25°"], "answer": 3, "note": "锚杆倾角15°～25°为宜，兼顾注浆与水平分力。"}, {"id": "jgj120-18", "kind": "formula", "title": "主动土压力系数", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "Ka = tan²(45° - φ/2)", "note": "朗肯主动土压力系数，φ为土的内摩擦角；φ越大，Ka越小。", "tokens": ["Ka", "=", "tan²", "(", "45°", "−", "φ", "2", ")"], "tokenDistractors": ["γ", "c", "Kp"], "params": [["Ka", "主动土压力系数"], ["φ", "土的内摩擦角"]], "expr": ["Ka", "=", "tan²", "(", "45°", "−", ["frac", ["φ"], ["2"]], ")"]}, {"id": "jgj120-19", "kind": "formula", "title": "被动土压力系数", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "Kp = tan²(45° + φ/2)", "note": "朗肯被动土压力系数，与主动土压力系数互为倒数关系（Ka·Kp=1）。", "tokens": ["Kp", "=", "tan²", "(", "45°", "+", "φ", "2", ")"], "tokenDistractors": ["γ", "K0", "c"], "params": [["Kp", "被动土压力系数"], ["φ", "土的内摩擦角"]], "expr": ["Kp", "=", "tan²", "(", "45°", "+", ["frac", ["φ"], ["2"]], ")"]}, {"id": "jgj120-20", "kind": "formula", "title": "主动土压力强度", "source": "《建筑基坑支护技术规程》JGJ 120（要点版）", "verbatim": false, "body": "eak = σak·Ka - 2c·√Ka", "note": "朗肯主动土压力强度：竖向应力乘Ka再减黏聚力项；黏聚力越大，主动土压力越小。", "tokens": ["eak", "=", "σak", "·", "Ka", "−", "2c", "·", "√Ka"], "tokenDistractors": ["Kp", "γ", "K0"], "params": [["eak", "主动土压力强度标准值"], ["σak", "计算点竖向应力标准值"], ["Ka", "主动土压力系数"], ["c", "土的黏聚力"]], "expr": ["eak", "=", "σak", "·", "Ka", "−", "2c", "·", "√Ka"]}]}, {"id": "gb50011", "name": "建筑抗震 GB 50011", "desc": "三水准设防、场地与液化、地震作用与抗震措施的条文要点。", "points": [{"id": "gb50011-01", "kind": "cloze", "title": "三水准设防目标", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "建筑抗震设防的三水准目标是：【小震不坏】、【中震可修】、【大震不倒】，即多遇地震下不损坏、设防地震下可修复、罕遇地震下不倒塌。", "blanks": [{"answer": "小震不坏", "options": ["小震不坏", "小震可修", "小震不倒", "小震不裂"]}, {"answer": "中震可修", "options": ["中震不坏", "中震可修", "中震不倒", "中震不裂"]}, {"answer": "大震不倒", "options": ["大震不坏", "大震可修", "大震不倒", "大震不裂"]}], "note": "三水准口诀：小震不坏、中震可修、大震不倒。"}, {"id": "gb50011-02", "kind": "cloze", "title": "抗震设防分类", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "建筑工程应按使用功能的重要性分为甲、乙、丙、丁四类：甲类为【特殊设防类】，乙类为【重点设防类】，丙类为标准设防类，丁类为适度设防类。", "blanks": [{"answer": "特殊设防类", "options": ["重点设防类", "特殊设防类", "标准设防类", "适度设防类"]}, {"answer": "重点设防类", "options": ["特殊设防类", "标准设防类", "适度设防类", "重点设防类"]}], "note": "甲特殊、乙重点、丙标准、丁适度。"}, {"id": "gb50011-03", "kind": "cloze", "title": "场地类别划分依据", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "建筑场地类别应根据土层【等效剪切波速】和场地【覆盖层厚度】划分，分为Ⅰ0、Ⅰ1、Ⅱ、Ⅲ、Ⅳ类，场地越软弱类别数值越大。", "blanks": [{"answer": "等效剪切波速", "options": ["等效剪切波速", "土层压缩模量", "地基承载力", "土层渗透系数"]}, {"answer": "覆盖层厚度", "options": ["地下水位埋深", "覆盖层厚度", "基础埋置深度", "持力层厚度"]}], "note": "场地类别两依据：等效剪切波速加覆盖层厚度。"}, {"id": "gb50011-04", "kind": "cloze", "title": "特征周期Tg", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "特征周期Tg是地震影响系数曲线的关键参数，应根据【场地类别】和【设计地震分组】确定；场地越软弱、震中距越远，Tg一般越大。", "blanks": [{"answer": "场地类别", "options": ["场地类别", "基础类型", "结构类型", "建筑高度"]}, {"answer": "设计地震分组", "options": ["抗震设防分类", "设计地震分组", "抗震等级", "设防烈度"]}], "note": "Tg由场地类别和设计地震分组共同决定。"}, {"id": "gb50011-05", "kind": "cloze", "title": "砂土液化机理", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "饱和砂土或粉土在地震往复作用下，【孔隙水压力】迅速上升，土颗粒间的【有效应力】随之降低甚至趋近于零，土体丧失抗剪强度而呈现液态，即发生液化。", "blanks": [{"answer": "孔隙水压力", "options": ["孔隙水压力", "静水压力", "动水压力", "土压力"]}, {"answer": "有效应力", "options": ["总应力", "有效应力", "附加应力", "自重应力"]}], "note": "液化本质：孔压上升、有效应力消失。"}, {"id": "gb50011-06", "kind": "cloze", "title": "液化地基防治", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "液化地基的防治可采用【加密法】、排水法、换填法等消除或减轻液化影响，或采用桩基础穿透液化土层、将基础埋置于液化深度以下等措施。", "blanks": [{"answer": "加密法", "options": ["加密法", "强夯法", "注浆法", "预压法"]}], "note": "防治思路：消除液化（加密、排水、换填）或绕过液化层（桩基穿透）。"}, {"id": "gb50011-07", "kind": "cloze", "title": "地基抗震承载力调整", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "地基抗震承载力faE应在地基承载力特征值fa的基础上乘以地基抗震承载力【调整系数】ζa确定，ζa与土的类别和性状有关，软弱土的调整系数相对较小。", "blanks": [{"answer": "调整系数", "options": ["调整系数", "放大系数", "折减系数", "重要性系数"]}], "note": "faE=ζa·fa，ζa按土性取值，软土更保守。"}, {"id": "gb50011-08", "kind": "cloze", "title": "抗震措施与构造措施", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "抗震措施是除地震作用计算和抗力计算以外的抗震设计内容，包括内力调整和【抗震构造措施】；抗震构造措施则指根据抗震概念设计原则，一般不需计算而对结构和非结构各部分必须采取的各种【细部要求】。", "blanks": [{"answer": "抗震构造措施", "options": ["抗震构造措施", "抗震验算措施", "抗震加固措施", "抗震监测措施"]}, {"answer": "细部要求", "options": ["计算要求", "细部要求", "材料要求", "施工要求"]}], "note": "抗震措施包含构造措施，构造措施是免算的细部要求。"}, {"id": "gb50011-09", "kind": "chain", "title": "地震影响系数曲线", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "地震影响系数曲线（反应谱）随结构自振周期变化的总体规律是：短周期段先上升至最大值平台段，其后随周期增大而逐渐下降，长周期段下降趋缓。", "head": "地震影响系数曲线（反应谱）随结构自振周期变化的总体规律是：", "tail": "短周期段先上升至最大值平台段，其后随周期增大而逐渐下降，长周期段下降趋缓。", "options": ["短周期段先下降至最小值平台段，其后随周期增大而逐渐上升，长周期段上升趋缓。", "随周期增大先持续上升至最大值，其后保持平台不变，长周期段不再下降。", "短周期段先上升至最大值平台段，其后随周期增大而逐渐下降，长周期段下降趋缓。", "随周期增大先持续下降至最小值，其后保持平台不变，长周期段不再上升。"], "answer": 2, "note": "反应谱形状：上升—平台—下降。"}, {"id": "gb50011-10", "kind": "chain", "title": "地震作用方向", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "一般情况下，建筑结构应至少在两个主轴方向分别计算水平地震作用，各方向的水平地震作用应由该方向抗侧力构件承担；大跨度、长悬臂结构及高烈度区的某些结构，还应考虑竖向地震作用。", "head": "一般情况下，建筑结构应至少在两个主轴方向分别计算水平地震作用，各方向的水平地震作用应由该方向抗侧力构件承担；", "tail": "大跨度、长悬臂结构及高烈度区的某些结构，还应考虑竖向地震作用。", "options": ["大跨度、长悬臂结构及高烈度区的某些结构，还应考虑扭转地震作用。", "所有建筑结构均应同时考虑水平、竖向和扭转三个方向的地震作用。", "仅高层建筑结构需要考虑竖向地震作用，多层建筑一律不需考虑。", "大跨度、长悬臂结构及高烈度区的某些结构，还应考虑竖向地震作用。"], "answer": 3, "note": "水平为主；大跨、长悬臂、高烈度补竖向。"}, {"id": "gb50011-11", "kind": "chain", "title": "液化判别步骤", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "饱和砂土和粉土的液化判别分两步进行：先按地质年代、黏粒含量、地下水位等条件初步判别，不能排除液化时，再采用标准贯入试验等方法进一步判别。", "head": "饱和砂土和粉土的液化判别分两步进行：", "tail": "先按地质年代、黏粒含量、地下水位等条件初步判别，不能排除液化时，再采用标准贯入试验等方法进一步判别。", "options": ["先按地质年代、黏粒含量、地下水位等条件初步判别，不能排除液化时，再采用标准贯入试验等方法进一步判别。", "先采用标准贯入试验判别，结论不明确时，再按地质年代等条件初步判别。", "先按场地类别初步判别，不能排除液化时，再采用静力触探试验进一步判别，且应满足设计与施工的相应要求。", "直接采用标准贯入试验一步判别即可，无需进行任何初步判别。"], "answer": 0, "note": "液化判别：初判在前，标贯详判在后。"}, {"id": "gb50011-12", "kind": "chain", "title": "场地选择原则", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "选择建筑场地时，应根据工程需要和地震活动情况、工程地质条件作出综合评价：宜选择对抗震有利的地段，避开不利地段，不应在危险地段建造甲、乙类建筑。", "head": "选择建筑场地时，应根据工程需要和地震活动情况、工程地质条件作出综合评价：", "tail": "宜选择对抗震有利的地段，避开不利地段，不应在危险地段建造甲、乙类建筑。", "options": ["宜选择对抗震有利的地段，避开不利地段，不应在危险地段建造丙、丁类建筑。", "宜选择对抗震有利的地段，避开不利地段，不应在危险地段建造甲、乙类建筑。", "宜选择对抗震不利的地段，避开有利地段，不应在危险地段建造甲、乙类建筑。", "场地地段对抗震设计没有影响，各类建筑均可在危险地段建造。"], "answer": 1, "note": "有利选、不利避、危险地段禁建甲乙类。"}, {"id": "gb50011-13", "kind": "chain", "title": "抗震概念设计要点", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "钢筋混凝土结构抗震概念设计强调延性破坏机制，常概括为：强柱弱梁、强剪弱弯、强节点弱构件，使塑性铰优先出现在梁端等延性较好的部位。", "head": "钢筋混凝土结构抗震概念设计强调延性破坏机制，常概括为：", "tail": "强柱弱梁、强剪弱弯、强节点弱构件，使塑性铰优先出现在梁端等延性较好的部位。", "options": ["强梁弱柱、强弯弱剪、强构件弱节点，使塑性铰优先出现在柱端部位。", "强柱弱梁、强弯弱剪、强节点弱构件，使塑性铰优先出现在梁端等延性较好的部位。", "强柱弱梁、强剪弱弯、强节点弱构件，使塑性铰优先出现在梁端等延性较好的部位。", "强梁弱柱、强剪弱弯、强构件弱节点，使塑性铰优先出现在节点核心区。"], "answer": 2, "note": "强柱弱梁、强剪弱弯、强节点——延性机制三强。"}, {"id": "gb50011-14", "kind": "number", "title": "必须抗震设计的烈度", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "抗震设防烈度为6度及以上地区的建筑，必须进行抗震设计；我国抗震设防烈度一般为6度、7度、8度和9度。", "prompt": "抗震设防烈度为多少度及以上的地区，建筑必须进行抗震设计？", "options": ["5度", "6度", "7度", "8度"], "answer": 1, "note": "6度起必须抗震设计，设防烈度6～9度。"}, {"id": "gb50011-15", "kind": "number", "title": "小震超越概率", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "多遇地震（小震）是指50年内超越概率约为63%的地震烈度，相当于常遇的小地震。", "prompt": "多遇地震（小震）50年内的超越概率约为多少？", "options": ["10%", "2%～3%", "63%", "50%"], "answer": 2, "note": "小震63%、中震10%、大震2%～3%，按50年计。"}, {"id": "gb50011-16", "kind": "number", "title": "大震超越概率", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "罕遇地震（大震）是指50年内超越概率为2%～3%的地震烈度，相当于罕遇的大地震。", "prompt": "罕遇地震（大震）50年内的超越概率为多少？", "options": ["63%", "10%", "5%", "2%～3%"], "answer": 3, "note": "小震63%、中震10%、大震2%～3%，按50年计。"}, {"id": "gb50011-17", "kind": "number", "title": "抗震设防分类数目", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "建筑工程应根据其使用功能的重要性分为甲类、乙类、丙类和丁类共四类抗震设防类别。", "prompt": "建筑抗震设防分类共分为几类？", "options": ["三类", "四类", "五类", "六类"], "answer": 1, "note": "甲、乙、丙、丁四类。"}, {"id": "gb50011-18", "kind": "formula", "title": "地基抗震承载力", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "faE = ζa · fa", "note": "地基抗震承载力等于承载力特征值乘抗震调整系数ζa，ζa按土的类别和性状确定。", "tokens": ["faE", "=", "ζa", "·", "fa"], "tokenDistractors": ["α", "γ", "Tg"], "params": [["faE", "地基抗震承载力"], ["ζa", "地基抗震承载力调整系数"], ["fa", "地基承载力特征值"]], "expr": ["faE", "=", "ζa", "·", "fa"]}, {"id": "gb50011-19", "kind": "formula", "title": "底部剪力法总地震作用", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "FEk = α1 · Geq", "note": "底部剪力法：结构总水平地震作用标准值等于地震影响系数乘等效总重力荷载。", "tokens": ["FEk", "=", "α1", "·", "Geq"], "tokenDistractors": ["Tg", "ζa", "γ"], "params": [["FEk", "结构总水平地震作用标准值"], ["α1", "相应于结构基本自振周期的水平地震影响系数值"], ["Geq", "结构等效总重力荷载"]], "expr": ["FEk", "=", "α1", "·", "Geq"]}, {"id": "gb50011-20", "kind": "formula", "title": "土层等效剪切波速", "source": "《建筑抗震设计规范》GB 50011（要点版）", "verbatim": false, "body": "vse = d0 / t", "note": "等效剪切波速等于计算深度与剪切波在地面至计算深度之间传播时间的比值，用于划分场地类别。", "tokens": ["vse", "=", "d0", "t"], "tokenDistractors": ["Tg", "α", "fa"], "params": [["vse", "土层等效剪切波速"], ["d0", "计算深度"], ["t", "剪切波传播时间"]], "expr": ["vse", "=", ["frac", ["d0"], ["t"]]]}]}]};
+const SAVE_KEY = "geotechMemSaveV1";
+const INTERVALS = [10*60e3, 24*3600e3, 3*24*3600e3, 7*24*3600e3, 15*24*3600e3, 30*24*3600e3]; // 熟练度0-5的复习间隔
+
+function defaultSave(){return {stars:{},srs:{},unfamiliar:[],answered:0,correct:0,updatedAt:0};}
+function loadSave(){
+try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));if(s&&typeof s==="object"&&s.stars&&s.srs)return Object.assign(defaultSave(),s);}catch(e){}
+return defaultSave();
+}
+let save = loadSave();
+function persist(){
+  save.updatedAt=Date.now();
+  try{localStorage.setItem(SAVE_KEY,JSON.stringify(save));}catch(e){}
+  if(window.geoDesktopPersist) window.geoDesktopPersist(save);
+}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+/* ---------- 数学排版:上下式分式 + 真下标/上标 ---------- */
+const SUBMAP={Vv:["V","v"],Vw:["V","w"],Vs:["V","s"],V0:["V","0"],mw:["m","w"],ms:["m","s"],Sr:["S","r"],Ip:["I","p"],IL:["I","L"],wL:["w","L"],wp:["w","p"],"γd":["γ","d"],"γsat":["γ","sat"],"γm":["γ","m"],ds:["d","s"],cv:["c","v"],Tv:["T","v"],"τf":["τ","f"],Ka:["K","a"],Kp:["K","p"],K0:["K","0"],fa:["f","a"],fak:["f","ak"],"ηb":["η","b"],"ηd":["η","d"],pk:["p","k"],pkmax:["p","kmax"],pkmin:["p","kmin"],Fk:["F","k"],Gk:["G","k"],Mk:["M","k"],pz:["p","z"],pc:["p","c"],zd:["z","d"],z0:["z","0"],"ψzs":["ψ","zs"],"ψzw":["ψ","zw"],"ψze":["ψ","ze"],"ψs":["ψ","s"],"δef":["δ","ef"],Quk:["Q","uk"],Qsk:["Q","sk"],Qpk:["Q","pk"],Ra:["R","a"],Tuk:["T","uk"],"λi":["λ","i"],qsik:["q","sik"],ui:["u","i"],li:["l","i"],fspk:["f","spk"],Ap:["A","p"],fsk:["f","sk"],fcu:["f","cu"],Ks:["K","s"],Ea:["E","a"],eak:["e","ak"],"σak":["σ","ak"],faE:["f","aE"],"ζa":["ζ","a"],FEk:["F","Ek"],"α1":["α","1"],Geq:["G","eq"],vse:["v","se"],d0:["d","0"],pcr:["p","cr"],pu:["p","u"],p0:["p","0"],Esi:["E","si"],zi:["z","i"],"ᾱi":["ᾱ","i"],Kw:["K","w"],"Nw,k":["N","w,k"],st:["s","t"],"s∞":["s","∞"]};
+function fmtSym(s){
+  s=String(s);
+  if(/[、+]/.test(s)&&s.length>1) return s.split(/(、|\+)/).map(x=>(x==="、"||x==="+")?x:fmtSym(x)).join("");
+  if(s.startsWith("Σ")&&s.length>1) return "Σ"+fmtSym(s.slice(1));
+  if(s.startsWith("√")) return "√"+'<span class="rad">'+fmtSym(s.slice(1))+"</span>";
+  if(s.endsWith("²")) return fmtSym(s.slice(0,-1))+"<sup>2</sup>";
+  if(s.endsWith("'")) return fmtSym(s.slice(0,-1))+"<sup>′</sup>";
+  if(SUBMAP[s]) return esc(SUBMAP[s][0])+"<sub>"+esc(SUBMAP[s][1])+"</sub>";
+  return esc(s);
+}
+function fracHtml(numHtml,denHtml){return '<span class="frac"><span class="fnum">'+numHtml+'</span><span class="fden">'+denHtml+"</span></span>";}
+const TEXTSYMS=Object.keys(SUBMAP).sort((a,b)=>b.length-a.length);
+function fmtMathText(s){
+  s=String(s==null?"":s);
+  const holders=[];
+  const hold=h=>{holders.push(h);return "\uE000"+(holders.length-1)+"\uE001";};
+  s=s.replace(/p1\/4/g,()=>hold("p<sub>"+fracHtml("1","4")+"</sub>"));
+  s=s.replace(/\(([^()]+)\)\/\(([^()]+)\)/g,(m,n,d)=>hold(fracHtml(fmtMathText(n),fmtMathText(d))));
+  s=s.replace(/\(([^()]+)\)\/([A-Za-z][A-Za-z0-9,∞]*)/g,(m,n,d)=>hold(fracHtml(fmtMathText(n),fmtSym(d))));
+  s=s.replace(/(Σ?[A-Za-zα-ωΑ-Ω][A-Za-z0-9,∞]*)\/\(([^()]+)\)/g,(m,n,d)=>hold(fracHtml(fmtSym(n),fmtMathText(d))));
+  s=s.replace(/(Σ?[A-Za-zα-ωΑ-Ω][A-Za-z0-9,∞]*)\/(Σ?[A-Za-z0-9][A-Za-z0-9,∞]*)/g,(m,n,d)=>hold(fracHtml(fmtSym(n),fmtSym(d))));
+  s=esc(s);
+  s=s.replace(/([A-Za-zα-ωΑ-Ω])²/g,"$1<sup>2</sup>");
+  TEXTSYMS.forEach(sym=>{
+    const re=new RegExp("(^|[^A-Za-z0-9])"+sym.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"(?![A-Za-z0-9])","g");
+    s=s.replace(re,(m,pre)=>pre+fmtSym(sym));
+  });
+  s=s.replace(/([σγcφ])'/g,"$1<sup>′</sup>");
+  return s.replace(/\uE000(\d+)\uE001/g,(m,i)=>holders[+i]);
+}
+function exprLeaves(expr){
+  const out=[];
+  (function walk(nodes){nodes.forEach(n=>{if(typeof n==="string")out.push(n);else if(n[0]==="frac"){walk(n[1]);walk(n[2]);}});})(expr||[]);
+  return out;
+}
+function renderExprStatic(expr){
+  return (expr||[]).map(n=>typeof n==="string"?fmtSym(n):fracHtml(renderExprStatic(n[1]),renderExprStatic(n[2]))).join(" ");
+}
+function fmtPointBody(p){
+  if(p.kind==="formula"&&p.expr) return renderExprStatic(p.expr)+(p.formulaSuffix?fmtMathText(p.formulaSuffix):"");
+  return fmtMathText(p.body);
+}
+const app=document.getElementById("app");
+const pById={}; BANK.modules.forEach(m=>m.points.forEach(p=>pById[p.id]={p:p,mod:m}));
+const KIND_LABEL={cloze:"条文挖空",chain:"条文接龙",formula:"公式拼搭",number:"数字速记"};
+
+function markResult(id,ok){
+const now=Date.now();
+const cur=save.srs[id]||{lv:0,due:0,seen:0};
+cur.seen++;
+if(ok){
+cur.lv=Math.min(5,cur.lv+1); cur.due=now+INTERVALS[cur.lv];
+save.unfamiliar=save.unfamiliar.filter(x=>x!==id);
+}else{
+cur.lv=0; cur.due=now; // 立即进复习队列
+if(!save.unfamiliar.includes(id)) save.unfamiliar.push(id);
+}
+save.srs[id]=cur;
+save.answered++; if(ok) save.correct++;
+persist();
+}
+function dueIds(){
+const now=Date.now(), set=new Set(save.unfamiliar);
+Object.keys(save.srs).forEach(id=>{if(save.srs[id].due<=now && pById[id]) set.add(id);});
+return [...set].filter(id=>pById[id]);
+}
+function starsHtml(n){return "★★★".slice(0,n)+"☆☆☆".slice(0,3-n);}
+function levelUnlocked(mod,lv){return lv===1 || (save.stars[mod.id+"l"+(lv-1)]||0)>=1;}
+
+function renderHome(){
+const total=BANK.modules.reduce((s,m)=>s+m.points.length,0);
+const totalStars=Object.values(save.stars).reduce((s,v)=>s+v,0);
+const mastered=Object.values(save.srs).filter(s=>s.lv>=3).length;
+const due=dueIds().length;
+let h=`<h1>⛰️ 注册岩土背诵闯关</h1>
+<p class="sub">条文挖空 · 接龙 · 公式拼搭 · 数字速记 · 共 ${total} 个背诵点。背诵练习，条文以规范原文为准；标「要点版」的是要点复述，后续可按你上传的资料替换扩充。</p>
+<div class="stats">
+<div class="stat"><b>${totalStars}</b><span>星星</span></div>
+<div class="stat"><b>${mastered}</b><span>已熟练</span></div>
+<div class="stat"><b>${due}</b><span>待复习</span></div>
+<div class="stat"><b>${save.unfamiliar.length}</b><span>不熟本</span></div>
+</div>
+<div class="row">
+<button class="green" onclick="startReview()" ${due?"":"disabled"}>🔁 遗忘复习（${due}）</button>
+<button onclick="renderBackup()">💾 存档备份 / 导入</button>
+</div>`;
+BANK.modules.forEach(m=>{
+const un=m.points.filter(p=>save.unfamiliar.includes(p.id)).length;
+h+=`<div class="mod"><h2>${esc(m.name)}</h2>
+<div class="meta">${esc(m.desc||"")} · ${m.points.length} 个背诵点${un?` · 不熟 ${un}`:""}</div>
+<div class="row">`;
+const lvNames=["挖空入门","公式接龙","综合挑战"];
+for(let lv=1;lv<=3;lv++){
+const st=save.stars[m.id+"l"+lv]||0, un2=levelUnlocked(m,lv);
+h+=`<button class="lvl" ${un2?"":"disabled"} onclick="startLevel('${m.id}',${lv})">第${lv}关<br>${lvNames[lv-1]}<div class="stars">${un2?starsHtml(st):"🔒"}</div></button>`;
+}
+h+=`<button class="lvl" onclick="startCards('${m.id}')">🃏 闪卡<br>背诵<div class="stars">&nbsp;</div></button></div></div>`;
+});
+if(window.geoSaveWarn) h+=`<p class="note" style="color:var(--bad)">⚠️ 桌面存档读取异常,进度暂存在本机缓存,请先导出备份码保管。</p>`;
+h+=`<div class="footer">每关随机抽 10 个背诵点 · 答对 6 个过关 · 记不住的自动进复习队列，按熟练度间隔再出现<br>进度保存在本机浏览器，换设备请用存档备份码迁移</div>`;
+app.innerHTML=h; window.scrollTo(0,0);
+}
+
+function pickPoints(mod,lv){
+const by=k=>shuffle(mod.points.filter(p=>p.kind===k));
+let pool=[];
+if(lv===1) pool=[...by("cloze"),...by("number"),...by("chain"),...by("formula")];
+else if(lv===2) pool=[...by("formula").slice(0,6),...by("chain"),...by("cloze"),...by("number"),...by("formula").slice(6)];
+else pool=shuffle(mod.points);
+// 优先抽待复习/不熟的点（最多4个），其余随机
+const due=new Set(dueIds());
+const dueFirst=pool.filter(p=>due.has(p.id)).slice(0,4);
+const rest=shuffle(pool.filter(p=>!dueFirst.includes(p)));
+return shuffle([...dueFirst,...rest]).slice(0,10);
+}
+let run=null;
+function makeRun(points,title,lv,onFinish){
+run={items:points.map(p=>({p:p,done:false,ok:false,wrongOnce:false})),idx:0,title:title,lv:lv||3,onFinish:onFinish,score:0};
+initItem(); renderItem();
+}
+function startLevel(modId,lv){
+const m=BANK.modules.find(x=>x.id===modId);
+makeRun(pickPoints(m,lv),`${m.name} · 第${lv}关`,lv,score=>{
+const st=score>=9?3:score>=7?2:score>=6?1:0;
+const key=modId+"l"+lv;
+if(st>(save.stars[key]||0)) save.stars[key]=st;
+persist(); return st;
+});
+}
+function startReview(){
+const ids=dueIds().sort((a,b)=>((save.srs[a]||{}).due||0)-((save.srs[b]||{}).due||0)).slice(0,10);
+if(!ids.length) return;
+makeRun(ids.map(id=>pById[id].p),"遗忘复习",3,null);
+}
+function initItem(){
+  const it=run.items[run.idx], p=it.p;
+  it.stage=1; it.feedback="";
+  if(p.kind==="cloze"){
+    const limit=run.lv===1?2:run.lv===2?3:99;
+    it.active=Math.min(limit,p.blanks.length);
+    it.filled=new Array(p.blanks.length).fill(null); // null未填 / true对 / false错(显示答案)
+    it.cur=0;
+    it.opts=p.blanks.map(b=>shuffle(b.options));
+  }else if(p.kind==="chain"||p.kind==="number"){
+    it.opts=shuffle(p.options.map((t,i)=>({t:t,correct:i===p.answer})));
+    it.picked=null;
+  }else if(p.kind==="formula"){
+    it.pool=shuffle([...p.tokens,...(p.tokenDistractors||[])].map((t,i)=>({uid:i,t:t,used:false})));
+    it.slots=new Array(p.tokens.length).fill(null); // 每个槽位放的 pool uid,分式分子/分母各有槽位
+    it.built=[]; it.tries=0;
+    it.paramIdx=0;
+    it.paramOpts=p.params.map(([sym,mean],i)=>{
+      const others=p.params.filter((_,j)=>j!==i).map(x=>x[1]);
+      const mod=BANK.modules.find(m=>m.points.includes(p));
+      const extra=[];
+      if(mod) mod.points.forEach(q=>{if(q.kind==="formula"&&q!==p) q.params.forEach(x=>extra.push(x[1]));});
+      const distract=shuffle([...others,...shuffle(extra)]).slice(0,3);
+      return shuffle([mean,...distract].map(t=>({t:t,correct:t===mean})));
+    });
+    it.paramPicked=null;
+  }
+}
+function header(){
+  return `<div class="topbar"><button onclick="if(confirm('退出本关？已完成的背诵点记录会保留。'))renderHome()">← 退出</button><h2>${esc(run.title)}</h2><span class="note">${run.idx+1}/${run.items.length}</span></div>
+  <div class="bar"><i style="width:${run.idx/run.items.length*100}%"></i></div>`;
+}
+function pointHead(p){
+  return `<span class="kind">${KIND_LABEL[p.kind]}</span>
+  <div class="ptitle">${esc(p.title)}</div>
+  <div class="psource">${esc(p.source)}${p.verbatim?" · 原文":" · 要点版"}</div>`;
+}
+function finishItem(){
+  const it=run.items[run.idx];
+  it.done=true; it.ok=!it.wrongOnce;
+  if(it.ok) run.score++;
+  markResult(it.p.id,it.ok);
+  renderItem();
+}
+function nextItem(){
+  if(run.idx+1<run.items.length){run.idx++;initItem();renderItem();}
+  else renderResult();
+}
+function doneBlock(it){
+  return `<div class="feedback"><span class="${it.ok?"ok":"no"}">${it.ok?"✅ 记住了":"📌 还不熟，已进复习队列"}</span>
+  <div class="body" style="font-size:15px;margin:6px 0">${fmtPointBody(it.p)}</div>
+  ${it.p.note?`<div class="note">${fmtMathText(it.p.note)}</div>`:""}</div>
+  <div class="row" style="margin-top:14px"><button class="primary" style="flex:1" onclick="nextItem()">${run.idx+1<run.items.length?"下一个 →":"查看成绩"}</button></div>`;
+}
+function renderItem(){
+  const it=run.items[run.idx], p=it.p;
+  let h=header()+`<div class="qcard">`+pointHead(p);
+  if(it.done){ h+=doneBlock(it)+`</div>`; app.innerHTML=h; window.scrollTo(0,0); return; }
+
+  if(p.kind==="cloze"){
+    let bi=-1;
+    const bodyHtml=p.body.split(/(【[^】]*】)/g).map(part=>{
+      const mm=part.match(/^【([^】]*)】$/);
+      if(!mm) return fmtMathText(part);
+      bi++; const ans=mm[1];
+      if(bi>=it.active) return fmtMathText(ans);
+      if(it.filled[bi]===true) return `<span class="blank filled">${fmtMathText(ans)}</span>`;
+      if(it.filled[bi]===false) return `<span class="blank shown">${fmtMathText(ans)}</span>`;
+      return `<span class="blank ${bi===it.cur?"cur":""}">${fmtMathText(ans)}</span>`;
+    }).join("");
+    h+=`<div class="body">${bodyHtml}</div>
+    <div class="note">选第 ${it.cur+1} 个空的正确词（共 ${it.active} 个空）：</div>`;
+    it.opts[it.cur].forEach((op,i)=>{
+      h+=`<button class="opt" onclick="chooseCloze(${i})">${fmtMathText(op)}</button>`;
+    });
+    if(it.feedback) h+=`<div class="feedback">${it.feedback}</div>`;
+  }
+  else if(p.kind==="chain"){
+    h+=`<div class="body">${fmtMathText(p.head)}<span class="blank cur">下半句</span></div>
+    <div class="note">选出正确的下半句：</div>`;
+    it.opts.forEach((op,i)=>{
+      let cls="opt";
+      if(it.picked!==null){ if(op.correct) cls+=" right"; else if(i===it.picked) cls+=" wrong"; }
+      h+=`<button class="${cls}" ${it.picked!==null?"disabled":""} onclick="chooseOpt(${i})">${fmtMathText(op.t)}</button>`;
+    });
+    if(it.picked!==null) h+=`<div class="feedback">${it.feedback}</div>
+      <div class="row" style="margin-top:12px"><button class="primary" style="flex:1" onclick="finishItem()">继续</button></div>`;
+  }
+  else if(p.kind==="number"){
+    h+=`<div class="body">${fmtMathText(p.prompt)}</div>`;
+    it.opts.forEach((op,i)=>{
+      let cls="opt";
+      if(it.picked!==null){ if(op.correct) cls+=" right"; else if(i===it.picked) cls+=" wrong"; }
+      h+=`<button class="${cls}" ${it.picked!==null?"disabled":""} onclick="chooseOpt(${i})">${fmtMathText(op.t)}</button>`;
+    });
+    if(it.picked!==null) h+=`<div class="feedback">${it.feedback}<div class="body" style="font-size:15px;margin:6px 0">${fmtPointBody(p)}</div></div>
+      <div class="row" style="margin-top:12px"><button class="primary" style="flex:1" onclick="finishItem()">继续</button></div>`;
+  }
+  else if(p.kind==="formula"&&it.stage===1){
+    h+=`<div class="note" style="margin-bottom:8px">拖拽符号到槽位拼出公式（分式分别拖进分子区和分母区），也可以点选符号自动填入；点已放入的符号可撤回，拖到符号池也可移除。</div>
+    <div class="formula-layout">
+      <div class="built" data-built="1">${renderExprSlots(p.expr,it)}</div>
+      <div>
+        <div class="pool" data-pool="1">${it.pool.map(x=>`<button class="tok ${x.used?"used":""}" data-uid="${x.uid}" ${x.used?"disabled":""} onpointerdown="dragStart(event,this)" onpointermove="dragMove(event)" onpointerup="dragEnd(event)" onpointercancel="dragCancel()" onkeydown="tokKey(event,${x.uid})">${fmtSym(x.t)}</button>`).join("")}</div>
+        <div class="row">
+          <button onclick="clearBuilt()">清空</button>
+          <button class="primary" style="flex:1" ${it.built.length?"":"disabled"} onclick="checkFormula()">检查公式</button>
+        </div>
+      </div>
+    </div>`;
+    if(it.feedback) h+=`<div class="feedback">${it.feedback}</div>`;
+  }
+  else if(p.kind==="formula"&&it.stage===25){
+    h+=`<div class="feedback">${it.feedback}</div>
+    <div class="row" style="margin-top:12px"><button class="primary" style="flex:1" onclick="run.items[run.idx].stage=2;renderItem()">进入参数配对</button></div>`;
+  }
+  else if(p.kind==="formula"&&it.stage===2){
+    const [sym,mean]=p.params[it.paramIdx];
+    h+=`<div class="formula-big">${fmtPointBody(p)}</div>
+    <div class="note">参数含义配对（${it.paramIdx+1}/${p.params.length}）：<b style="font-size:17px;color:var(--ink)">${fmtSym(sym)}</b> 表示什么？</div>`;
+    it.paramOpts[it.paramIdx].forEach((op,i)=>{
+      let cls="opt";
+      if(it.paramPicked!==null){ if(op.correct) cls+=" right"; else if(i===it.paramPicked) cls+=" wrong"; }
+      h+=`<button class="${cls}" ${it.paramPicked!==null?"disabled":""} onclick="chooseParam(${i})">${fmtMathText(op.t)}</button>`;
+    });
+    if(it.paramPicked!==null) h+=`<div class="row" style="margin-top:12px"><button class="primary" style="flex:1" onclick="nextParam()">${it.paramIdx+1<p.params.length?"下一个参数":"完成"}</button></div>`;
+  }
+  h+=`</div>`;
+  app.innerHTML=h; window.scrollTo(0,0);
+}
+function chooseCloze(i){
+  const it=run.items[run.idx], p=it.p;
+  const chosen=it.opts[it.cur][i], answer=p.blanks[it.cur].answer;
+  if(chosen===answer){
+    it.filled[it.cur]=true; it.feedback=`<span class="ok">✅ 对，「${esc(answer)}」</span>`;
+  }else{
+    it.filled[it.cur]=false; it.wrongOnce=true;
+    it.feedback=`<span class="no">❌ 不是「${esc(chosen)}」，正确是「${esc(answer)}」，已标红，读一遍再继续。</span>`;
+  }
+  it.cur++;
+  if(it.cur>=it.active){ finishItem(); return; }
+  renderItem();
+}
+function chooseOpt(i){
+  const it=run.items[run.idx];
+  it.picked=i;
+  if(it.opts[i].correct){ it.feedback=`<span class="ok">✅ 记对了</span>`; }
+  else{ it.wrongOnce=true; it.feedback=`<span class="no">❌ 不对，绿色的是正确表述，读一遍。</span>`; }
+  renderItem();
+}
+function renderExprSlots(expr,it){
+  let idx=0;
+  function walk(nodes){
+    return nodes.map(n=>{
+      if(typeof n==="string"){
+        const i=idx++, uid=it.slots[i];
+        const filled=uid!==null&&uid!==undefined;
+        const label=filled?fmtSym(it.pool.find(x=>x.uid===uid).t):"？";
+        return `<button class="slot ${filled?"filled":"empty"}" data-slot="${i}" aria-label="公式槽位${i+1}" onpointerdown="dragStart(event,this)" onpointermove="dragMove(event)" onpointerup="dragEnd(event)" onpointercancel="dragCancel()" onkeydown="slotKey(event,${i})">${label}</button>`;
+      }
+      return '<span class="frac"><span class="fnum" data-zone="num">'+walk(n[1])+'</span><span class="fden" data-zone="den">'+walk(n[2])+"</span></span>";
+    }).join(" ");
+  }
+  return walk(expr||[]);
+}
+function syncPool(it){
+  const used=new Set(it.slots.filter(x=>x!==null&&x!==undefined));
+  it.pool.forEach(x=>x.used=used.has(x.uid));
+  it.built=it.slots.filter(x=>x!==null&&x!==undefined);
+}
+function placeToken(src,slotIdx){
+  const it=run.items[run.idx];
+  if(src.type==="slot"){
+    if(src.idx===slotIdx) return;
+    const tmp=it.slots[slotIdx];
+    it.slots[slotIdx]=it.slots[src.idx];
+    it.slots[src.idx]=(tmp===undefined?null:tmp);
+  }else{
+    it.slots[slotIdx]=src.uid; // 槽位原有符号自动回符号池
+  }
+  syncPool(it); renderItem();
+}
+function tapToken(uid){
+  const it=run.items[run.idx];
+  const tok=it.pool.find(x=>x.uid===uid);
+  if(!tok||tok.used) return;
+  const slotIdx=it.slots.indexOf(null);
+  if(slotIdx<0) return;
+  placeToken({type:"pool",uid:uid},slotIdx);
+}
+function unbuild(i){
+  const it=run.items[run.idx];
+  if(it.slots[i]===null||it.slots[i]===undefined) return;
+  it.slots[i]=null; syncPool(it); renderItem();
+}
+function clearBuilt(){
+  const it=run.items[run.idx];
+  it.slots=it.slots.map(()=>null); syncPool(it); renderItem();
+}
+function tokKey(e,uid){if(e.key==="Enter"||e.key===" "){e.preventDefault();tapToken(uid);}}
+function slotKey(e,i){if(e.key==="Enter"||e.key===" "||e.key==="Backspace"||e.key==="Delete"){e.preventDefault();unbuild(i);}}
+/* Pointer Events 拖拽:桌面鼠标 + 手机触摸同一套 */
+let dragCtx=null;
+function dragStart(e,el){
+  if(e.pointerType==="mouse"&&e.button!==0) return;
+  const src=el.dataset.slot!==undefined?{type:"slot",idx:+el.dataset.slot}:{type:"pool",uid:+el.dataset.uid};
+  if(src.type==="slot"){
+    const it=run.items[run.idx];
+    if(it.slots[src.idx]===null||it.slots[src.idx]===undefined) return;
+  }
+  dragCtx={src:src,x:e.clientX,y:e.clientY,active:false,el:el,ghost:null,target:null};
+  try{el.setPointerCapture(e.pointerId);}catch(err){}
+}
+function dragMove(e){
+  if(!dragCtx) return;
+  if(!dragCtx.active){
+    if(Math.hypot(e.clientX-dragCtx.x,e.clientY-dragCtx.y)<7) return;
+    dragCtx.active=true;
+    const g=dragCtx.el.cloneNode(true);
+    g.className="tok ghost"; g.removeAttribute("data-slot"); g.removeAttribute("data-uid");
+    document.body.appendChild(g); dragCtx.ghost=g;
+  }
+  dragCtx.ghost.style.left=e.clientX+"px";
+  dragCtx.ghost.style.top=e.clientY+"px";
+  const under=document.elementFromPoint(e.clientX,e.clientY);
+  const target=under&&under.closest?under.closest("[data-slot],[data-pool]"):null;
+  if(dragCtx.target&&dragCtx.target!==target) dragCtx.target.classList.remove("drop-hover");
+  dragCtx.target=target;
+  if(target) target.classList.add("drop-hover");
+  e.preventDefault();
+}
+function dragCleanup(){
+  if(!dragCtx) return;
+  if(dragCtx.ghost) dragCtx.ghost.remove();
+  if(dragCtx.target) dragCtx.target.classList.remove("drop-hover");
+}
+function dragCancel(){dragCleanup();dragCtx=null;}
+function dragEnd(e){
+  if(!dragCtx) return;
+  const ctx=dragCtx; dragCleanup(); dragCtx=null;
+  if(!ctx.active){ // 没拖动 = 点击
+    if(ctx.src.type==="pool") tapToken(ctx.src.uid);
+    else unbuild(ctx.src.idx);
+    return;
+  }
+  const t=ctx.target;
+  if(t&&t.dataset.slot!==undefined) placeToken(ctx.src,+t.dataset.slot);
+  else if(t&&t.dataset.pool!==undefined&&ctx.src.type==="slot") unbuild(ctx.src.idx);
+  // 拖到别处松手:取消,保持原样
+}
+function checkFormula(){
+  const it=run.items[run.idx], p=it.p;
+  const builtTexts=it.slots.map(uid=>(uid===null||uid===undefined)?null:it.pool.find(x=>x.uid===uid).t);
+  const ok=builtTexts.every((t,i)=>t===p.tokens[i]);
+  if(ok){
+    it.stage=2; it.feedback="";
+  }else{
+    it.tries++; it.wrongOnce=true;
+    if(it.tries>=2){
+      it.feedback=`<span class="no">❌ 正确公式是：</span><div class="formula-big">${fmtPointBody(p)}</div>看一遍，进入参数配对。`;
+      it.stage=2;
+      // 先展示反馈再进参数：用 stage 2.5 暂存
+      it.stage=25;
+    }else{
+      it.feedback=`<span class="no">❌ 拼得不对，再想想（拖动可换位，点已放入的符号可撤回）。</span>`;
+    }
+  }
+  renderItem();
+}
+function nextParam(){
+  const it=run.items[run.idx];
+  it.paramIdx++; it.paramPicked=null;
+  if(it.paramIdx>=it.p.params.length){ finishItem(); return; }
+  renderItem();
+}
+function chooseParam(i){
+  const it=run.items[run.idx];
+  it.paramPicked=i;
+  if(!it.paramOpts[it.paramIdx][i].correct) it.wrongOnce=true;
+  renderItem();
+}
+function renderResult(){
+  const score=run.score, total=run.items.length;
+  const st=run.onFinish?run.onFinish(score):null;
+  const bad=run.items.filter(i=>!i.ok);
+  let h=`<div class="topbar"><h2>${esc(run.title)} · 成绩</h2></div>
+  <div class="big">${score} / ${total}</div>`;
+  if(st!==null) h+=`<div class="center" style="font-size:26px;color:var(--gold);letter-spacing:6px">${starsHtml(st)}</div>
+    <p class="center note">${st>0?"过关！":"差一点，记对 6 个即可过关。"}</p>`;
+  else h+=`<p class="center note">复习完成，还剩 ${dueIds().length} 个待复习。</p>`;
+  if(bad.length){
+    h+=`<h3>还没记牢的（已进复习队列）</h3>`;
+    bad.forEach(it=>{h+=`<div class="review-item"><b>${esc(it.p.title)}</b><br>${fmtPointBody(it.p)}<br><span class="note">${esc(it.p.source)}${it.p.note?" · "+fmtMathText(it.p.note):""}</span></div>`;});
+  }
+  h+=`<div class="row" style="margin-top:16px">
+    <button class="primary" style="flex:1" onclick="renderHome()">回到首页</button>
+    ${dueIds().length?`<button class="green" style="flex:1" onclick="startReview()">继续复习（${dueIds().length}）</button>`:""}
+  </div>`;
+  app.innerHTML=h; window.scrollTo(0,0);
+}
+
+// 闪卡背诵
+let cards=null;
+function startCards(modId){
+  const m=BANK.modules.find(x=>x.id===modId);
+  cards={mod:m,list:shuffle(m.points),idx:0,state:"full",known:0};
+  renderCard();
+}
+function cardBody(p,covered){
+  if(p.kind==="formula") return covered?`<span class="covered">${fmtPointBody(p)}</span>`:`<span class="formula-big" style="display:block">${fmtPointBody(p)}</span>`;
+  if(!covered) return fmtMathText(p.body.replace(/【([^】]*)】/g,"$1"));
+  if(p.kind==="cloze") return p.body.split(/(【[^】]*】)/g).map(part=>/^【/.test(part)?'<span class="blank cur">？</span>':fmtMathText(part)).join("");
+  return `<span class="covered">${fmtMathText(p.body)}</span>`;
+}
+function renderCard(){
+  const p=cards.list[cards.idx];
+  let h=`<div class="topbar"><button onclick="renderHome()">← 返回</button><h2>${esc(cards.mod.name)} · 闪卡</h2><span class="note">${cards.idx+1}/${cards.list.length}</span></div>
+  <div class="flash">${pointHead(p)}<div class="body">${cardBody(p,cards.state==="covered")}</div>
+  ${cards.state!=="covered"&&p.note?`<div class="note">${fmtMathText(p.note)}</div>`:""}</div>`;
+  if(cards.state==="full"){
+    h+=`<div class="row" style="margin-top:14px"><button class="primary" style="flex:1" onclick="cards.state='covered';renderCard()">🙈 遮盖关键词，自测</button></div>`;
+  }else if(cards.state==="covered"){
+    h+=`<div class="row" style="margin-top:14px"><button class="primary" style="flex:1" onclick="cards.state='revealed';renderCard()">👀 翻开对照</button></div>`;
+  }else{
+    h+=`<div class="row" style="margin-top:14px">
+      <button class="green" style="flex:1" onclick="markCard(true)">✅ 记住了</button>
+      <button style="flex:1" onclick="markCard(false)">📌 还不熟</button></div>`;
+  }
+  app.innerHTML=h; window.scrollTo(0,0);
+}
+function markCard(known){
+  const p=cards.list[cards.idx];
+  markResult(p.id,known);
+  if(known) cards.known++;
+  if(cards.idx+1<cards.list.length){cards.idx++;cards.state="full";renderCard();}
+  else{
+    app.innerHTML=`<div class="topbar"><h2>${esc(cards.mod.name)} · 闪卡完成</h2></div>
+    <div class="big">${cards.known} / ${cards.list.length}</div>
+    <p class="center note">记住了 ${cards.known} 个，还不熟的已进复习队列（待复习共 ${dueIds().length} 个）。</p>
+    <div class="row"><button class="primary" style="flex:1" onclick="renderHome()">回到首页</button>
+    ${dueIds().length?`<button class="green" style="flex:1" onclick="startReview()">去复习</button>`:""}</div>`;
+    window.scrollTo(0,0);
+  }
+}
+
+// 存档备份码
+function checksum(s){let h=0;for(let i=0;i<s.length;i++){h=(h*31+s.charCodeAt(i))>>>0;}return h.toString(36);}
+function exportCode(){
+  const payload=btoa(unescape(encodeURIComponent(JSON.stringify(save))));
+  return "GEOMEM1."+payload+"."+checksum(payload);
+}
+function renderBackup(){
+  app.innerHTML=`<div class="topbar"><button onclick="renderHome()">← 返回</button><h2>存档备份 / 导入</h2></div>
+  <div class="mod"><h2>导出备份码</h2><p class="note">复制下面整段，在另一台设备导入即可恢复星星、熟练度和不熟本。</p>
+  <textarea id="exp" readonly>${esc(exportCode())}</textarea>
+  <div class="row" style="margin-top:8px"><button class="primary" onclick="copyCode()">复制备份码</button></div></div>
+  <div class="mod"><h2>导入备份码</h2><p class="note">粘贴备份码后点导入。导入会覆盖当前进度，建议先导出当前备份。</p>
+  <textarea id="imp" placeholder="GEOMEM1...."></textarea>
+  <div class="row" style="margin-top:8px"><button class="green" onclick="importCode()">校验并导入</button></div>
+  <p class="note" id="impMsg"></p></div>`;
+  window.scrollTo(0,0);
+}
+function copyCode(){
+  const t=document.getElementById("exp"); t.select();
+  if(navigator.clipboard) navigator.clipboard.writeText(t.value).then(()=>alert("已复制"));
+  else{document.execCommand("copy");alert("已复制");}
+}
+function importCode(){
+  const msg=document.getElementById("impMsg");
+  const code=document.getElementById("imp").value.trim();
+  const parts=code.split(".");
+  if(parts.length!==3||parts[0]!=="GEOMEM1"){msg.textContent="❌ 备份码格式不对，请确认完整粘贴。";return;}
+  if(checksum(parts[1])!==parts[2]){msg.textContent="❌ 校验失败，备份码可能不完整或被改动，未导入。";return;}
+  let data;
+  try{data=JSON.parse(decodeURIComponent(escape(atob(parts[1]))));}catch(e){msg.textContent="❌ 备份码内容无法解析，未导入。";return;}
+  if(!data||typeof data!=="object"||typeof data.stars!=="object"||typeof data.srs!=="object"){msg.textContent="❌ 备份码内容不完整，未导入。";return;}
+  if(!confirm("导入将覆盖当前进度（星星、熟练度、不熟本），确定继续？"))return;
+  save=Object.assign(defaultSave(),data);
+  save.unfamiliar=(save.unfamiliar||[]).filter(id=>pById[id]);
+  persist();
+  alert("导入成功");
+  renderHome();
+}
+
+if(window.bootGeoDesktop) window.bootGeoDesktop(); else renderHome();
+</script>
+</body>
+</html>

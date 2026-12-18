@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">
+  <rect width="180" height="180" fill="#1f404a"/>
+  <polygon points="14,140 61,76 94,115 122,68 169,140" fill="#2e5c68"/>
+  <line x1="0" y1="140" x2="180" y2="133" stroke="#c9a227" stroke-width="3"/>
+  <line x1="0" y1="155" x2="180" y2="148" stroke="#78969b" stroke-width="3"/>
+  <text x="90" y="112" font-size="92" font-family="serif" font-weight="bold" fill="#f5f0e1" text-anchor="middle">岩</text>
+</svg>
