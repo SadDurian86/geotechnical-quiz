@@ -177,6 +177,7 @@ const SUBMAP={Vv:["V","v"],Vw:["V","w"],Vs:["V","s"],V0:["V","0"],mw:["m","w"],m
 // 不拆下标的白名单:规范/缩写/单位/函数名,保持原样
 const NOSUB=new Set(["BQ","RQD","OCR","CFG","NPV","IRR","MPa","kPa","GPa","kN","Hz","pH","NaOH","CBR","GB","JGJ","JTG","JTS","DB","ISO","tan","sin","cos","lg","ln","log","exp","arcsin","arctan","sqrt","max","min","Delta","mA","mV","mL","ohm","Bishop","Jaky"]);
 function fmtSym(s){
+  if(s==null) return "";
   s=String(s).trim();
   if(/[\u0304\u0305]/.test(s)){const b=fmtSym(s.replace(/[\u0304\u0305]/g,""));return b.replace(/^(.)/,"$1\u0305");}
   const pfrac=s.match(/^p1\/([34])$/); if(pfrac) return "p<sub>"+fracHtml("1",pfrac[1])+"</sub>";
@@ -242,6 +243,28 @@ function fmtSym(s){
   return esc(s);
 }
 function fracHtml(numHtml,denHtml){return '<span class="frac"><span class="fnum">'+numHtml+'</span><span class="fden">'+denHtml+"</span></span>";}
+// 单位组合(cm/s、kN/m³、g/cm3、mg/L 等)用斜杠表示,不上下堆叠;真公式分式(γ/(1+w)、Δh/L、t/h2)仍上下式。
+// 判定从严:分子/分母都必须是单位且搭配成立(t/h2、L/L、Δh/L 是变量比值,不算单位)。
+function isUnitPair(num,den){
+  const n=num.replace(/[23²³]$/,"");
+  const d=den.replace(/^\d+(?:\.\d+)?/,"").replace(/(\^[0-9]+|[23²³])$/,"");
+  const LEN=["cm","mm","km","dm","m"],TIME=["s","min","h","d"],VOL=["L","mL"];
+  if(n==="kN"||n==="MN"||n==="N") return LEN.includes(d);
+  if(["kg","mg","ug","µg","μg","mmol","mol"].includes(n)) return VOL.includes(d)||LEN.includes(d)||d==="kg";
+  if(n==="g") return VOL.includes(d)||LEN.includes(d);
+  if(n==="t") return d==="m"&&/[23²³]$/.test(den);
+  if(["cm","mm","km","dm"].includes(n)) return TIME.includes(d);
+  if(n==="m") return TIME.includes(d);
+  if(VOL.includes(n)) return TIME.includes(d);
+  if(["kPa","MPa","GPa","Pa"].includes(n)) return d==="s"||d==="Hz";
+  return false;
+}
+function unitPartHtml(part){
+  const m=String(part).match(/^(\d+(?:\.\d+)?)?([A-Za-zµμ]+?)(?:([23²³])|\^([0-9]+))?$/);
+  if(!m) return esc(part);
+  const exp=m[3]?({"²":"2","³":"3"}[m[3]]||m[3]):m[4];
+  return (m[1]||"")+esc(m[2])+(exp?"<sup>"+exp+"</sup>":"");
+}
 // 正文里要识别的符号词表(岩土常用参数),长词优先;英文单词/规范编号/单位不在表内,不会误拆
 const TEXTSYMS=[...new Set([...Object.keys(SUBMAP),
 "Gs","Dr","cu","e0","Es","mv","ic","icr","la","As","Nak","Qu","Fs","Ft","Kem","Khe","Kty","Kov","Ncr","Ile","Qgn","Nik","Kv","Rb","Rc","De","Bq","Is","Cc","Cv","Cs","St","Tg","fy","fc","frk","Qrk","qpk","qsi","qsin","Epk","Eak","pa","Nc","Nq","Nk","Ni","Fl","Ry","Rg","hi","zi","αi","σ1","σ3","σz","σx","σy","σi","σf","σr","σm","σa","σb","σp","σs","σt","σh","σmax","σv0","σcz","σpk","γw","γi","γH","φm","φcu","φi","φu","φd","μd","ρw","ρd","ρs","ρc","ρn","ρ0","ρ1","ρ2","ρdmax","ρsat","ηn","ηs","ηf","ηc","ηT","ψc","ψe","ψes","λc","λd","λsi","δsi","δzs","δzsi","ε1","εv","τi","τzx","βhp","βhs","β0","ξd","ξl","ξr","Δh","ΔH","Δs","Δzs","Δu","Δp","ΔV","Δd","Δe","Δl","ΔL","ΔS","Δsi","Δhf","Δhi","Δhc","u0","h0","m0","w0","w1","wP","H1","H2","Hk","Hn","Hi","Hw","p1","p2","pL","pe","pf","ps","pi","pj","qc","qd","qp","qt","q0","qT","d10","d20","d30","d50","d60","d70","t1","t2","t50","t90","s1","s2","r0","r1","r2","ro","rw","e1","e2","emax","emin","e0i","kT","kh","kv","ki","kn","kd","vp","vs","vc","vd","vR","Vp","Vc","Vd","Vf","Wi","Wz","Wu","Pw","Ac","Aa","Ah","Aw","At","Al","A0","Aa","Si","So","Io","Ho","Pi","Gp","Gt","Gn","Jv","Rm","Rf","Rt","Rw","Rd","Kb","Kd","Kf","Kz","K1","K2","K3","K4","K5","E0","Ed","Em","Ea","Eav","Esp","Gmax","Mmax","pmax","hmax","wop","wfn","wsa","wab","md","mp","mc","mb","mn","mk","mad","mnw","mbw","mbws","mtw","mtws","mfm","mfo","hc","hp","hw","za","zb","zf","zm","zp","xa","xf","xi","yi","ui","uc","ud","um","up","ut","uT","ti","tk","to","tp","ts","N0","N10","N63.5","N120","P1","P2","P3","P5","P50","Q1","Q3","Qnk","Mxk","Myk","Mx","My","Eaz","Eax","Ean","Eat","Fst","Rha","Rsc","Kfm","β0x","β0y","a0x","a0y","αN","αa","αb","αc","αd","αp","θi","ζr","μ50","μav","σ50","E50","ξd50","ξl50","CBR2.5","CBR5.0","Is(50)","Ia(50)","ED","KD","ID","KR","CD","TL","VX","GWT","h_c","f_o","p_o","m_s","ρ_d","ρ_w","σ_i","ε_i","e_i","h_i","Delta_h","Delta_H","Cu","Dt","Dw","Ds","Eo","Rc","Pz","Rr","Lr","Lu","Ge","Ss","Sc","Bq","qT","Va","Vm","V0","V1","V2","Kn","Nb","No","Qi","Q4","D2","D3","Kv1","Kv2","Tp1","Tp2","Ts1","Ts2","Hy1","Hy2","Hy3","Rfm","Gsm","mT","my1","my2","my3","my4","my5","my6","my7","hA","hB","hL","Dd","eG","pE","n1","w1","f1","i1","o1","BIII1","BIII2","CO2","HCO3","SO4","e1","e2","m1","m2","h1","h2","A1","A2","Q1","Q2","Q3","P10","Vv0","αi","φi","σ3","σ1","ΔV","ΔL","ΔH","ΔS","Δd","Δe","Δp","Δr","Δu","Δsi","ε1","μ1","ρ1","γH","h0","H1","H2","H3","Esc","Ch","We","Wo","Gd","Kv0","AIII1","AIII2","AIV1","AIV2","BIV1","BIV2","Lo","Pp","Re","Vx","Vsj","Vsi","Pa","Ggp","Ai","Ce","dX","mB","GwT","mdX","zA","zB","Nt","Vv1","Vv2","fyh","ωi","σi","τi","φi","αi","Δωi","Δσz","Δσ3","Δσ1","Ia","Fa","Ar","Ci","Id2","Kz1","Kz2","Wz1","Wz2","tp1","tp2","ts1","ts2","Ps","kL","Gm","Vom","Ca2","lnKD","Eu","Pom","Vs1","Vs2","Xc","Nkmax","Hik","Kt","Ncri","Tp","Hf","ξl","fyh","d3","L1b","Δu","Δe","γm","γsat","γm1","γm2","ξla","ξlb","ξda","ξdb","γsatH2","Ao","Bo","Nr","Mc","Mb","Md","Hg","Munb","laE","c1","c2","cAB","Eay","Ep","Ep1","Ep2","Ep3","Rk","Qk","Ti","Ri","Rh","Pur","Puc","by1","bx1","by2","bx2","Gi","Hak","Pu","Puq","pk1","Mk1","Mk2","Mk3","Pmax","Pc","Nwk","Ntmax","Qik","Qikmax","Fvk","Zn","Eci","Asmin","eN","Nti","RHa","Pi","ψi","θi","d1","ψi-1","θi-1","Pi-1","φi"
@@ -258,6 +281,9 @@ function fmtMathText(s){
   s=s.replace(/eta(?=\d)/g,"η").replace(/mu(?=[A-Z])/g,"μ").replace(/degC/g,"°C");
   s=s.replace(/Mg2\+/g,()=>hold("Mg<sup>2+</sup>")).replace(/NH4\+/g,()=>hold("NH<sub>4</sub><sup>+</sup>"));
   s=s.replace(/HCO3/g,()=>hold("HCO<sub>3</sub>")).replace(/CO2(?![0-9])/g,()=>hold("CO<sub>2</sub>")).replace(/SO4(?![0-9])/g,()=>hold("SO<sub>4</sub>"));
+  // 单位组合先行:斜杠表示(cm/s、kN/m³),不被下面的分式规则堆成上下式;搭配不成立的原样放行
+  s=s.replace(/(^|[^A-Za-zΔα-ω_])((?:kN|MN|kg|mg|ug|µg|μg|mmol|mol|cm|mm|km|dm|mL|kPa|MPa|GPa|Pa|N|g|L|m|t)[23²³]?)\s*\/\s*((?:\d+(?:\.\d+)?)?(?:cm|mm|km|dm|mL|kg|L|m|s|min|h|d|Hz)[23²³]?(?:\^[0-9]+)?)(?![A-Za-z0-9])/g,
+    (m,pre,num,den)=>isUnitPair(num,den)?pre+hold(unitPartHtml(num)+"/"+unitPartHtml(den)):m);
   s=s.replace(/p1\/([34])/g,(m,d)=>hold("p<sub>"+fracHtml("1",d)+"</sub>"));
   s=s.replace(/\(([^()]+)\)\/\(([^()]+)\)/g,(m,n,d)=>hold(fracHtml(fmtMathText(n),fmtMathText(d))));
   s=s.replace(/\(([^()]+)\)\/([A-Za-z][A-Za-z0-9,∞]*)/g,(m,n,d)=>hold(fracHtml(fmtMathText(n),fmtSym(d))));
@@ -282,11 +308,19 @@ function fmtMathText(s){
   // 单字母+数字下标(e0/h0/d10/t50/N120 等),避开规范编号(GB 50007 中间有空格)与页码 p.86
   s=s.replace(/(^|[^A-Za-z0-9.])([A-Za-z])(\d+(?:\.\d+)?)(?![A-Za-z0-9])/g,(m,pre,b,sub)=>pre+hold(fmtSym(b+sub)));
   s=s.replace(/([σγcφ])'/g,"$1<sup>′</sup>");
-  return s.replace(/\uE000(\d+)\uE001/g,(m,i)=>holders[+i]);
+  // 嵌套调用(分式分子/分母递归)时外层占位符不在本层 holders 里,原样保留等外层还原,绝不输出 undefined;
+  // 还原出的 HTML 里可能还嵌着更早的占位符(如分母里的 fyh0),多轮还原直到干净
+  for(let round=0;round<6;round++){
+    const next=s.replace(/\uE000(\d+)\uE001/g,(m,i)=>holders[+i]!==undefined?holders[+i]:m);
+    if(next===s) break;
+    s=next;
+  }
+  return s;
 }
-// 搜索归一化:fa / f_a / Quk / Q_uk 都能命中
+// 搜索归一化:fa / f_a / Quk / Q_uk 都能命中;单位 cm/s 与 cm s、kN/m³ 与 kN/m3 互通
 function normSearch(s){
-  return String(s==null?"":s).toLowerCase().replace(/_/g,"").replace(/delta/g,"δ").replace(/\s+/g,"");
+  return String(s==null?"":s).toLowerCase().replace(/_/g,"").replace(/delta/g,"δ")
+    .replace(/²/g,"2").replace(/³/g,"3").replace(/[\s\/·]/g,"");
 }
 function exprLeaves(expr){
   const out=[];
@@ -427,7 +461,7 @@ const mastered=Object.values(save.srs).filter(s=>s.lv>=3).length;
 const due=dueIds().length;
 const unfamiliarPicked=save.unfamiliar.filter(id=>pById[id]&&isPicked(pById[id].p)).length;
 let h=`<h1>⛰️ 注册岩土背诵闯关</h1>
-<p class="sub">条文挖空 · 接龙 · 公式手写默写 · 数字速记（自选背诵版 v6.2·手写默写版）。全部 ${c.total} 个知识点都在知识点库里，你逐个决定要背还是不背；闯关、闪卡、复习只循环背你选的 <b>${c.yes}</b> 个。条文以规范原文为准，标「要点版」的是要点复述。</p>
+<p class="sub">条文挖空 · 接龙 · 公式手写默写 · 数字速记（自选背诵版 v6.2.1·单位斜杠修复版）。全部 ${c.total} 个知识点都在知识点库里，你逐个决定要背还是不背；闯关、闪卡、复习只循环背你选的 <b>${c.yes}</b> 个。条文以规范原文为准，标「要点版」的是要点复述。</p>
 <div class="stats">
 <div class="stat"><b>${c.yes}</b><span>要背</span></div>
 <div class="stat"><b>${c.no}</b><span>不背</span></div>
@@ -500,7 +534,7 @@ function renderLibrary(){
 function renderAtlas(){renderLibrary();} // 旧入口兼容
 function libPreview(p){
   if(p.kind==="formula") return `<div class="formula-big" style="text-align:left;font-size:18px;margin:4px 0">${fmtPointBody(p)}</div>`;
-  const txt=p.kind==="number"?(p.prompt+" "+p.body):p.body.replace(/【([^】]*)】/g,"$1");
+  const txt=p.kind==="number"?[p.prompt,p.body].filter(Boolean).join(" "):(p.body||"").replace(/【([^】]*)】/g,"$1");
   return `<div class="lib-preview">${fmtMathText(txt)}</div>`;
 }
 function libCard(p,mod){
@@ -721,7 +755,7 @@ function renderItem(){
       <div class="row" style="margin-top:12px"><button class="primary" style="flex:1" onclick="finishItem()">继续</button></div>`;
   }
   else if(p.kind==="number"){
-    h+=`<div class="body">${fmtMathText(p.prompt)}</div>`;
+    h+=`<div class="body">${fmtMathText(p.prompt||p.body)}</div>`;
     it.opts.forEach((op,i)=>{
       let cls="opt";
       if(it.picked!==null){ if(op.correct) cls+=" right"; else if(i===it.picked) cls+=" wrong"; }
@@ -1130,7 +1164,7 @@ function renderCardsDone(){
 }
 
 // ===== 存档同步 v6.1:存档文件(主推) / 扫码 / 短备份码;旧 GEOMEM1. 长码仍可导入 =====
-const APP_VERSION="v6.2·手写默写版";
+const APP_VERSION="v6.2.1·单位斜杠修复版";
 const MOBILE_URL="https://saddurian86.github.io/geotechnical-quiz/";
 function isPlainObj(o){return !!o&&typeof o==="object"&&!Array.isArray(o);}
 function checksum(s){let h=0;for(let i=0;i<s.length;i++){h=(h*31+s.charCodeAt(i))>>>0;}return h.toString(36);}
