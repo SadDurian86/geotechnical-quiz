@@ -91,6 +91,8 @@ input[type=search],select{font:inherit;border:1px solid var(--line);border-radiu
 .lib-sec h3{margin:0;font-size:16px;flex:1}
 .lib-sec button{font-size:13px;padding:7px 10px}
 .chip-on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.qrbox{text-align:center;margin:10px 0}
+.sync-steps{font-size:14px;line-height:2}
 .footer{margin-top:26px;font-size:12px;color:var(--muted);text-align:center;line-height:1.7}
 /* 上下式分式与数学排版 */
 .frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 .14em;line-height:1.25}
@@ -414,7 +416,7 @@ const mastered=Object.values(save.srs).filter(s=>s.lv>=3).length;
 const due=dueIds().length;
 const unfamiliarPicked=save.unfamiliar.filter(id=>pById[id]&&isPicked(pById[id].p)).length;
 let h=`<h1>⛰️ 注册岩土背诵闯关</h1>
-<p class="sub">条文挖空 · 接龙 · 公式拼搭 · 数字速记（自选背诵版 v6·第二篇入库）。全部 ${c.total} 个知识点都在知识点库里，你逐个决定要背还是不背；闯关、闪卡、复习只循环背你选的 <b>${c.yes}</b> 个。条文以规范原文为准，标「要点版」的是要点复述。</p>
+<p class="sub">条文挖空 · 接龙 · 公式拼搭 · 数字速记（自选背诵版 v6.1·同步简化版）。全部 ${c.total} 个知识点都在知识点库里，你逐个决定要背还是不背；闯关、闪卡、复习只循环背你选的 <b>${c.yes}</b> 个。条文以规范原文为准，标「要点版」的是要点复述。</p>
 <div class="stats">
 <div class="stat"><b>${c.yes}</b><span>要背</span></div>
 <div class="stat"><b>${c.no}</b><span>不背</span></div>
@@ -425,7 +427,7 @@ ${c.unset?`<p class="note" style="color:var(--bad)">🆕 有 ${c.unset} 个知�
 <div class="row">
 <button class="primary" onclick="renderLibrary()">📚 知识点库（挑要背的）</button>
 <button class="green" onclick="startReview()" ${due?"":"disabled"}>🔁 遗忘复习（${due}）</button>
-<button onclick="renderBackup()">💾 存档备份 / 导入</button>
+<button onclick="renderBackup()">💾 存档同步（文件/扫码）</button>
 </div>
 <p class="note">已熟练 ${mastered} 个 · 不熟本 ${unfamiliarPicked} 个（只算要背的）</p>`;
 BANK.modules.forEach(m=>{
@@ -441,9 +443,10 @@ h+=`<button class="lvl" ${un2?"":"disabled"} onclick="startLevel('${m.id}',${lv}
 }
 h+=`<button class="lvl" ${mYes?"":"disabled"} onclick="startCards('${m.id}')">🃏 闪卡<br>背诵<div class="stars">&nbsp;</div></button></div></div>`;
 });
-if(window.geoSaveWarn) h+=`<p class="note" style="color:var(--bad)">⚠️ 桌面存档读取异常,进度暂存在本机缓存,请先导出备份码保管。</p>`;
-h+=`<div class="footer">每关从本模块「要背」里随机抽 10 个背诵点（不足10个则缩减）· 答对六成过关 · 记不住的自动进复习队列，按熟练度间隔再出现<br>选择和进度保存在本机，换设备请用存档备份码迁移（选择会一起搬）</div>`;
+if(window.geoSaveWarn) h+=`<p class="note" style="color:var(--bad)">⚠️ 桌面存档读取异常,进度暂存在本机缓存,请先导出存档文件保管。</p>`;
+h+=`<div class="footer">每关从本模块「要背」里随机抽 10 个背诵点（不足10个则缩减）· 答对六成过关 · 记不住的自动进复习队列，按熟练度间隔再出现<br>选择和进度保存在本机，换设备请用「存档同步」的存档文件迁移（选择会一起搬）</div>`;
 app.innerHTML=h; window.scrollTo(0,0);
+  maybeHashImport();
 }
 
 // 知识点库:全部知识点逐个选要背/不背
@@ -961,43 +964,651 @@ function renderCardsDone(){
   window.scrollTo(0,0);
 }
 
-// 存档备份码
+// ===== 存档同步 v6.1:存档文件(主推) / 扫码 / 短备份码;旧 GEOMEM1. 长码仍可导入 =====
+const APP_VERSION="v6.1·同步简化版";
+const MOBILE_URL="https://saddurian86.github.io/geotechnical-quiz/";
+function isPlainObj(o){return !!o&&typeof o==="object"&&!Array.isArray(o);}
 function checksum(s){let h=0;for(let i=0;i<s.length;i++){h=(h*31+s.charCodeAt(i))>>>0;}return h.toString(36);}
-function exportCode(){
+
+// ---- 存档校验/清洗:坏数据直接拒绝,绝不覆盖现有存档 ----
+function sanitizeSave(data){
+  if(!isPlainObj(data)||!isPlainObj(data.stars)||!isPlainObj(data.srs)) return null;
+  const out=defaultSave();
+  Object.keys(data.stars).forEach(k=>{const v=Number(data.stars[k]);if(isFinite(v))out.stars[k]=Math.max(0,Math.min(3,Math.round(v)));});
+  Object.keys(data.srs).forEach(k=>{const e=data.srs[k];if(!isPlainObj(e))return;
+    out.srs[k]={lv:Math.max(0,Math.min(5,Math.round(Number(e.lv)||0))),
+      due:isFinite(Number(e.due))?Number(e.due):0,
+      seen:Math.max(0,Math.round(Number(e.seen)||0))};});
+  out.unfamiliar=Array.isArray(data.unfamiliar)?data.unfamiliar.filter(x=>typeof x==="string"):[];
+  out.answered=Math.max(0,Math.round(Number(data.answered)||0));
+  out.correct=Math.max(0,Math.round(Number(data.correct)||0));
+  out.updatedAt=isFinite(Number(data.updatedAt))?Number(data.updatedAt):0;
+  if(isPlainObj(data.pick)){out.pick={};Object.keys(data.pick).forEach(k=>{out.pick[k]=!!data.pick[k];});}
+  out.knownIds=Array.isArray(data.knownIds)?data.knownIds.filter(x=>typeof x==="string"):null;
+  return out;
+}
+function summarizeSave(sv){
+  const clean=sanitizeSave(sv); if(!clean) return null;
+  const norm=normalizeSave(JSON.parse(JSON.stringify(clean)));
+  let yes=0,no=0,unset=0;
+  allPoints().forEach(p=>{
+    if(norm.pick&&Object.prototype.hasOwnProperty.call(norm.pick,p.id)){if(norm.pick[p.id])yes++;else no++;}
+    else unset++;
+  });
+  return {yes:yes,no:no,unset:unset,total:yes+no+unset,
+    stars:Object.values(norm.stars).reduce((s,v)=>s+v,0),
+    mastered:Object.values(norm.srs).filter(s=>s.lv>=3).length,
+    srsCount:Object.keys(norm.srs).length,
+    unfamiliar:norm.unfamiliar.length,
+    answered:norm.answered,correct:norm.correct,updatedAt:norm.updatedAt};
+}
+function fmtTime(ts){
+  if(!ts) return "未知";
+  const d=new Date(ts); if(isNaN(d)) return "未知";
+  const p=n=>String(n).padStart(2,"0");
+  return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes());
+}
+function summaryHtml(sum,meta){
+  return `<p class="note" style="color:var(--ink);font-size:14px;line-height:1.9">
+  要背 <b>${sum.yes}</b> 个 · 不背 ${sum.no} 个${sum.unset?` · 未定 ${sum.unset} 个`:""}（共 ${sum.total}）<br>
+  星星 <b>${sum.stars}</b> · 已熟练 ${sum.mastered} 个 · 不熟本 ${sum.unfamiliar} 个<br>
+  已答 ${sum.answered} 题 · 答对 ${sum.correct} 题<br>
+  ${meta&&meta.exportedAt?`导出时间：${esc(fmtTime(Date.parse(meta.exportedAt)||meta.exportedAt))}<br>`:""}
+  ${meta&&meta.appVersion?`导出版本：${esc(meta.appVersion)}<br>`:""}
+  存档时间：${esc(fmtTime(sum.updatedAt))}</p>`;
+}
+
+// ---- 存档文件 ----
+function saveFileObject(){
+  return {app:"geotech-mem-quiz",type:"save",version:2,appVersion:APP_VERSION,
+    exportedAt:new Date().toISOString(),summary:summarizeSave(save),
+    save:JSON.parse(JSON.stringify(save))};
+}
+function saveFileName(d){
+  d=d||new Date(); const p=n=>String(n).padStart(2,"0");
+  return "岩土背诵存档-"+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+p(d.getHours())+p(d.getMinutes())+".json";
+}
+function parseSaveText(text){
+  const t=String(text==null?"":text).trim();
+  if(!t) throw new Error("文件是空的，没有导入。");
+  if(t.startsWith("GEOMEM1.")||t.startsWith("GEO2.")) return {code:t};
+  let data;
+  try{data=JSON.parse(t);}catch(e){throw new Error("这个文件不是存档文件（内容解析不了），没有导入。");}
+  if(isPlainObj(data)&&data.app!==undefined){
+    if(data.app!=="geotech-mem-quiz") throw new Error("这个文件不是本游戏的存档，没有导入。");
+    if(Number(data.version)>2) throw new Error("存档版本太新，请先更新游戏再导入。");
+    const clean=sanitizeSave(data.save);
+    if(!clean) throw new Error("存档文件内容不完整或已损坏，没有导入。");
+    return {save:clean,exportedAt:data.exportedAt||null,appVersion:data.appVersion||null};
+  }
+  const clean=sanitizeSave(data); // 旧版裸存档 JSON 也认
+  if(!clean) throw new Error("存档内容不完整或已损坏，没有导入。");
+  return {save:clean,exportedAt:null,appVersion:"旧版存档"};
+}
+function downloadTextFile(name,text){
+  const blob=new Blob([text],{type:"application/json;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url; a.download=name;
+  if(document.body&&document.body.appendChild) document.body.appendChild(a);
+  a.click();
+  if(a.remove) a.remove();
+  setTimeout(()=>{try{URL.revokeObjectURL(url);}catch(e){}},4000);
+}
+function setSyncMsg(id,text,bad){
+  const el=document.getElementById(id);
+  if(el){el.textContent=text; el.style.color=bad?"var(--bad)":"var(--good)";}
+}
+async function exportSaveFile(){
+  const name=saveFileName(), text=JSON.stringify(saveFileObject(),null,1);
+  if(window.geoDesktopSaveFile){
+    const r=await window.geoDesktopSaveFile(name,text);
+    if(r==="saved"){setSyncMsg("fileMsg","✅ 存档文件已保存："+name+"。把它传到另一台设备，在那边选这个文件导入。");return;}
+    if(r==="cancelled"){setSyncMsg("fileMsg","已取消保存。",true);return;}
+    // failed:落到浏览器下载方式
+  }
+  downloadTextFile(name,text);
+  setSyncMsg("fileMsg","✅ 已导出存档文件 "+name+"。在下载/文件里找到它，传到另一台设备后选它导入。");
+}
+function canShareSaveFile(){
+  try{return !!(navigator.canShare&&navigator.share&&typeof File!=="undefined"&&
+    navigator.canShare({files:[new File(["{}"],"a.json",{type:"application/json"})]}));}catch(e){return false;}
+}
+async function shareSaveFile(){
+  const name=saveFileName(), text=JSON.stringify(saveFileObject(),null,1);
+  try{
+    await navigator.share({files:[new File([text],name,{type:"application/json"})],title:"岩土背诵存档"});
+    setSyncMsg("fileMsg","✅ 已分享存档文件 "+name+"。在另一台设备打开它，选文件导入即可。");
+  }catch(e){
+    if(e&&e.name==="AbortError") return;
+    downloadTextFile(name,text);
+    setSyncMsg("fileMsg","分享没成功，已改为下载存档文件 "+name+"。");
+  }
+}
+async function chooseSaveFile(){
+  if(window.geoDesktopOpenSaveFile){
+    const r=await window.geoDesktopOpenSaveFile();
+    if(r&&r.text!=null){await handleImportText(r.text,"存档文件");return;}
+    if(r&&r.cancelled) return;
+    // failed:落到网页选文件
+  }
+  const input=document.getElementById("saveFileInput");
+  if(input) input.click();
+}
+async function onSaveFileChosen(input){
+  const file=input&&input.files&&input.files[0];
+  if(input) input.value="";
+  if(!file) return;
+  if(file.size>5*1024*1024){showImportError("文件太大了，不像存档文件，没有导入。");return;}
+  let text;
+  try{
+    if(file.text) text=await file.text();
+    else text=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsText(file);});
+  }catch(e){showImportError("文件读取失败，没有导入。");return;}
+  await handleImportText(text,"存档文件");
+}
+
+// ---- 导入确认:先看概要,确认后才覆盖 ----
+let pendingImport=null;
+function showImportError(msg){
+  pendingImport=null;
+  if(currentView!=="backup") renderBackup();
+  const panel=document.getElementById("importPanel");
+  if(panel) panel.innerHTML=`<div class="mod" style="border-color:var(--bad)"><h2>❌ 没导入</h2><p class="note" style="color:var(--bad)">${esc(msg)}</p><p class="note">你现在的进度没有被动过。</p></div>`;
+  setSyncMsg("fileMsg","❌ "+msg,true);
+}
+function showImportConfirm(parsed,sourceLabel){
+  const clean=sanitizeSave(parsed.save);
+  if(!clean){showImportError("存档内容不完整或已损坏，没有导入。");return;}
+  pendingImport={save:clean,meta:parsed};
+  if(currentView!=="backup") renderBackup();
+  const sum=summarizeSave(clean), cur=summarizeSave(save);
+  const panel=document.getElementById("importPanel");
+  if(panel){
+    panel.innerHTML=`<div class="mod" style="border-color:var(--gold)">
+    <h2>📥 准备导入（${esc(sourceLabel||"存档")}）</h2>
+    <p class="note"><b>要导入的存档：</b></p>${summaryHtml(sum,parsed)}
+    <p class="note">导入后会<b>覆盖</b>这台设备现在的进度（现在：要背 ${cur.yes} 个 · 星星 ${cur.stars} · 已答 ${cur.answered} 题）。<br>
+    不放心的话，先点下面「先导出当前存档」留一份，再回来确认导入。</p>
+    <div class="row">
+      <button class="green" style="flex:1;padding:14px" onclick="confirmImport()">✅ 确认导入，覆盖现在进度</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button style="flex:1;padding:12px" onclick="exportSaveFile()">先导出当前存档</button>
+      <button style="flex:1;padding:12px" onclick="cancelImport()">取消，不导入</button>
+    </div></div>`;
+    if(panel.scrollIntoView) panel.scrollIntoView();
+  }
+}
+function confirmImport(){
+  if(!pendingImport) return;
+  save=normalizeSave(Object.assign(defaultSave(),pendingImport.save));
+  pendingImport=null;
+  persist();
+  alert("导入成功！要背选择、星星和熟练度都恢复了。");
+  renderHome();
+}
+function cancelImport(){
+  pendingImport=null;
+  const panel=document.getElementById("importPanel");
+  if(panel) panel.innerHTML="";
+  setSyncMsg("fileMsg","已取消导入，现在的进度没动。");
+}
+async function handleImportText(text,sourceLabel){
+  try{
+    const parsed=parseSaveText(text);
+    if(parsed.code){
+      const decoded=await decodeAnyCode(parsed.code);
+      showImportConfirm({save:decoded.save,exportedAt:decoded.exportedAt,appVersion:decoded.appVersion},sourceLabel||"备份码");
+    }else{
+      showImportConfirm(parsed,sourceLabel||"存档文件");
+    }
+  }catch(e){
+    showImportError(e&&e.message?e.message:"导入失败，没有覆盖现有进度。");
+  }
+}
+
+// ---- 短备份码 GEO2:位图+紧凑编码+deflate,旧 GEOMEM1. 长码兼容导入 ----
+function bankFingerprint(){
+  let h=0x811c9dc5;
+  const s=BANK.modules.map(m=>m.id).join(",")+"|"+allPoints().map(p=>p.id).join("\n");
+  for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}
+  return h>>>0;
+}
+const CRC_TABLE=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function crc32(bytes){let c=0xFFFFFFFF;for(let i=0;i<bytes.length;i++)c=CRC_TABLE[(c^bytes[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function packSaveBinary(sv){
+  const clean=sanitizeSave(sv)||defaultSave();
+  const pts=allPoints(), idx={}; pts.forEach((p,i)=>idx[p.id]=i);
+  const out=[];
+  const varint=n=>{n=Math.max(0,Math.floor(n));do{let b=n%128;n=Math.floor(n/128);if(n)b|=128;out.push(b);}while(n);};
+  const zigzag=n=>varint(n>=0?n*2:-n*2-1);
+  out.push(2); // 格式版本
+  varint(pts.length);
+  const fp=bankFingerprint();
+  out.push(fp&255,(fp>>>8)&255,(fp>>>16)&255,(fp>>>24)&255);
+  const exportedAt=Math.floor(Date.now()/60000)*60000; // 到期时间精确到分钟
+  varint(exportedAt/60000);
+  varint(clean.answered); varint(clean.correct);
+  // 星星:每模块3关×2bit
+  let acc=0,bits=0;
+  const pushBits=(v,n)=>{acc|=v<<bits;bits+=n;while(bits>=8){out.push(acc&255);acc>>=8;bits-=8;}};
+  BANK.modules.forEach(m=>{for(let lv=1;lv<=3;lv++)pushBits(Math.max(0,Math.min(3,clean.stars[m.id+"l"+lv]||0)),2);});
+  if(bits)out.push(acc&255);
+  // 选择:每点2bit(0未定 1不背 2要背);无 pick 的旧存档按推荐
+  acc=0;bits=0;
+  pts.forEach(p=>{
+    let st;
+    if(clean.pick&&Object.prototype.hasOwnProperty.call(clean.pick,p.id)) st=clean.pick[p.id]?2:1;
+    else if(!clean.pick) st=(p.tier!=="ext")?2:1;
+    else st=0;
+    pushBits(st,2);
+  });
+  if(bits)out.push(acc&255);
+  // 不熟本位图
+  const unf=new Set(clean.unfamiliar);
+  acc=0;bits=0;
+  pts.forEach(p=>pushBits(unf.has(p.id)?1:0,1));
+  if(bits)out.push(acc&255);
+  // 熟练度:索引差分 + lv/seen 打包 + 到期分钟偏移
+  const entries=Object.keys(clean.srs).filter(id=>id in idx)
+    .map(id=>({i:idx[id],e:clean.srs[id]})).sort((a,b)=>a.i-b.i);
+  varint(entries.length);
+  let prev=-1;
+  entries.forEach(({i,e})=>{
+    varint(i-prev-1); prev=i;
+    out.push((e.lv&7)|(Math.min(31,e.seen)<<3));
+    zigzag(Math.round((e.due-exportedAt)/60000));
+  });
+  const body=new Uint8Array(out), crc=crc32(body), full=new Uint8Array(body.length+4);
+  full.set(body); full[body.length]=crc&255;full[body.length+1]=(crc>>>8)&255;
+  full[body.length+2]=(crc>>>16)&255;full[body.length+3]=(crc>>>24)&255;
+  return full;
+}
+function unpackSaveBinary(bytes){
+  if(!bytes||bytes.length<12) throw new Error("备份码太短或已损坏，没有导入。");
+  const body=bytes.slice(0,bytes.length-4);
+  const crc=(bytes[bytes.length-4]|(bytes[bytes.length-3]<<8)|(bytes[bytes.length-2]<<16)|(bytes[bytes.length-1]<<24))>>>0;
+  if(crc32(body)!==crc) throw new Error("校验失败，备份码可能不完整或被改动，没有导入。");
+  let pos=0;
+  const byte=()=>{if(pos>=body.length)throw new Error("备份码内容不完整，没有导入。");return body[pos++];};
+  const varint=()=>{let n=0,shift=0;for(;;){const b=byte();n+=(b&127)*Math.pow(2,shift);shift+=7;if(!(b&128))return n;if(shift>49)throw new Error("备份码已损坏，没有导入。");}};
+  const zigzag=()=>{const n=varint();return n%2?-(n+1)/2:n/2;};
+  if(byte()!==2) throw new Error("备份码版本不支持，请用存档文件同步。");
+  const count=varint(), pts=allPoints();
+  const fp=(byte()|(byte()<<8)|(byte()<<16)|(byte()<<24))>>>0;
+  if(count!==pts.length||fp!==bankFingerprint())
+    throw new Error("这个备份码是另一版题库导出的，请改用存档文件同步（文件不受版本影响）。");
+  const exportedAt=varint()*60000;
+  const out=defaultSave();
+  out.answered=varint(); out.correct=varint(); out.updatedAt=exportedAt;
+  let acc=0,bits=0;
+  const readBits=n=>{while(bits<n){acc|=byte()<<bits;bits+=8;}const v=acc&((1<<n)-1);acc>>=n;bits-=n;return v;};
+  BANK.modules.forEach(m=>{for(let lv=1;lv<=3;lv++){const v=readBits(2);if(v)out.stars[m.id+"l"+lv]=v;}});
+  acc=0;bits=0; out.pick={}; out.knownIds=[];
+  pts.forEach(p=>{const st=readBits(2);if(st===1||st===2){out.pick[p.id]=(st===2);out.knownIds.push(p.id);}});
+  acc=0;bits=0; out.unfamiliar=[];
+  pts.forEach(p=>{if(readBits(1))out.unfamiliar.push(p.id);});
+  const n=varint(); let prev=-1;
+  for(let k=0;k<n;k++){
+    const i=prev+1+varint(); prev=i;
+    if(i>=pts.length) throw new Error("备份码已损坏，没有导入。");
+    const packed=byte(), dueMin=zigzag();
+    out.srs[pts[i].id]={lv:packed&7,seen:packed>>3,due:exportedAt+dueMin*60000};
+  }
+  return {save:out,exportedAt:exportedAt,appVersion:"短备份码"};
+}
+function bytesToB64url(bytes){
+  let s=""; for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode.apply(null,bytes.slice(i,i+8192));
+  return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function b64urlToBytes(str){
+  const s=str.replace(/-/g,"+").replace(/_/g,"/");
+  const bin=atob(s+"=".repeat((4-s.length%4)%4));
+  const out=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+  return out;
+}
+async function deflateBytes(bytes){
+  if(typeof CompressionStream==="undefined") return null;
+  try{
+    const stream=new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }catch(e){return null;}
+}
+async function inflateBytes(bytes){
+  if(typeof DecompressionStream==="undefined") throw new Error("这个浏览器太旧，解不开短备份码，请用存档文件同步。");
+  const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function exportShortCode(){
+  const raw=packSaveBinary(save);
+  const packed=await deflateBytes(raw);
+  if(packed&&packed.length<raw.length) return "GEO2.z."+bytesToB64url(packed);
+  return "GEO2.r."+bytesToB64url(raw);
+}
+function exportCode(){ // 旧长码,仅保留兼容(界面已不用)
   const payload=btoa(unescape(encodeURIComponent(JSON.stringify(save))));
   return "GEOMEM1."+payload+"."+checksum(payload);
 }
+function decodeLegacyCode(code){
+  const parts=code.split(".");
+  if(parts.length!==3||parts[0]!=="GEOMEM1") throw new Error("备份码格式不对，请确认完整粘贴。");
+  if(checksum(parts[1])!==parts[2]) throw new Error("校验失败，备份码可能不完整或被改动，没有导入。");
+  let data;
+  try{data=JSON.parse(decodeURIComponent(escape(atob(parts[1]))));}
+  catch(e){throw new Error("备份码内容无法解析，没有导入。");}
+  const clean=sanitizeSave(data);
+  if(!clean) throw new Error("备份码内容不完整，没有导入。");
+  return {save:clean,exportedAt:clean.updatedAt||null,appVersion:"旧版长备份码"};
+}
+async function decodeAnyCode(code){
+  const t=String(code||"").trim();
+  if(t.startsWith("GEOMEM1.")) return decodeLegacyCode(t);
+  const m=t.match(/^GEO2\.([zr])\.([A-Za-z0-9_-]+)$/);
+  if(!m) throw new Error("备份码格式不对，请确认完整粘贴（新码以 GEO2. 开头，旧码以 GEOMEM1. 开头）。");
+  let bytes;
+  try{bytes=b64urlToBytes(m[2]);}catch(e){throw new Error("备份码已损坏，没有导入。");}
+  if(m[1]==="z"){
+    try{bytes=await inflateBytes(bytes);}
+    catch(e){if(e&&e.message&&e.message.includes("太旧"))throw e;throw new Error("备份码解压失败，可能不完整，没有导入。");}
+  }
+  return unpackSaveBinary(bytes);
+}
+async function copyText(text,btn){
+  let ok=false;
+  try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(text);ok=true;}}catch(e){}
+  if(!ok){
+    const ta=document.createElement("textarea");
+    ta.value=text; ta.style.position="fixed"; ta.style.opacity="0";
+    if(document.body&&document.body.appendChild)document.body.appendChild(ta);
+    if(ta.select)ta.select();
+    try{ok=document.execCommand&&document.execCommand("copy");}catch(e){}
+    if(ta.remove)ta.remove();
+  }
+  if(btn){const old=btn.textContent;btn.textContent=ok?"✅ 已复制":"复制失败，请长按文本框全选复制";
+    setTimeout(()=>{btn.textContent=old;},2000);}
+  return ok;
+}
+async function copyCode(btn){
+  const t=document.getElementById("exp");
+  if(t&&t.value) await copyText(t.value,btn);
+}
+async function importCode(){
+  const code=(document.getElementById("imp")||{}).value||"";
+  if(!code.trim()){setSyncMsg("impMsg","先把备份码粘贴到上面的框里。",true);return;}
+  await handleImportText(code,"备份码");
+}
+
+// ---- 扫码同步(电脑→手机):二维码里是手机版链接+短码,扫开自动弹导入确认 ----
+async function showQr(){
+  const box=document.getElementById("qrBox");
+  if(box)box.innerHTML="<p class='note'>正在生成二维码…</p>";
+  try{
+    const code=await exportShortCode();
+    const url=MOBILE_URL+"#import="+code;
+    const qr=qrEncode(url);
+    if(box)box.innerHTML=qrSvg(qr)+
+      `<p class="note">用手机相机扫这个码，打开页面后点「确认导入」就行。<br>二维码版本 V${qr.version}，存档数据 ${code.length} 字符。扫不出来就把屏幕调亮、手机拿远一点；还不行就用存档文件。</p>`;
+  }catch(e){
+    if(box)box.innerHTML=`<p class="note" style="color:var(--bad)">❌ ${esc(e&&e.message?e.message:"二维码生成失败")}</p>
+    <p class="note">进度太多时二维码装不下，改用上面的存档文件同步，一样稳。</p>`;
+  }
+}
+function parseHashImport(hash){
+  if(!hash) return null;
+  const m=String(hash).match(/#import=([^&]+)/);
+  if(!m) return null;
+  try{return decodeURIComponent(m[1]);}catch(e){return m[1];}
+}
+let hashImportChecked=false;
+function maybeHashImport(){
+  if(hashImportChecked) return;
+  hashImportChecked=true;
+  if(typeof location==="undefined"||!location.hash) return;
+  const code=parseHashImport(location.hash);
+  if(!code) return;
+  try{history.replaceState(null,"",location.pathname+location.search);}catch(e){}
+  handleImportText(code,"扫码同步");
+}
+
+// ---- 同步页 ----
 function renderBackup(){
   enterView("backup");
-  app.innerHTML=`<div class="topbar">${backBtn()}<h2>存档备份 / 导入</h2></div>
-  <div class="mod"><h2>导出备份码</h2><p class="note">复制下面整段，在另一台设备导入即可恢复星星、熟练度、不熟本和你的要背/不背选择。</p>
-  <textarea id="exp" readonly>${esc(exportCode())}</textarea>
-  <div class="row" style="margin-top:8px"><button class="primary" onclick="copyCode()">复制备份码</button></div></div>
-  <div class="mod"><h2>导入备份码</h2><p class="note">粘贴备份码后点导入。导入会覆盖当前进度，建议先导出当前备份。</p>
-  <textarea id="imp" placeholder="GEOMEM1...."></textarea>
-  <div class="row" style="margin-top:8px"><button class="green" onclick="importCode()">校验并导入</button></div>
+  const cur=summarizeSave(save);
+  app.innerHTML=`<div class="topbar">${backBtn()}<h2>💾 存档同步</h2></div>
+  <p class="sub">这台设备现在：要背 ${cur.yes} 个 · 星星 ${cur.stars} · 已答 ${cur.answered} 题 · 存档时间 ${esc(fmtTime(cur.updatedAt))}。同步会把要背选择、星星、熟练度、不熟本一起搬过去。</p>
+  <div id="importPanel"></div>
+  <div class="mod"><h2>📁 方式一：存档文件（最推荐）</h2>
+  <p class="note" style="font-size:14px;line-height:2">
+  第 1 步：在这台设备点「导出存档文件」，得到一个 .json 文件。<br>
+  第 2 步：把文件传到另一台（微信文件传输助手、U盘、隔空投送都行）。<br>
+  第 3 步：在另一台打开游戏，进这个页面点「选择存档文件导入」，选中那个文件，看清概要后确认。</p>
+  <div class="row">
+    <button class="primary" style="flex:1;padding:15px;font-size:17px" onclick="exportSaveFile()">⬇️ 导出存档文件</button>
+    ${canShareSaveFile()?`<button style="flex:1;padding:15px;font-size:17px" onclick="shareSaveFile()">📤 分享存档文件</button>`:""}
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button class="green" style="flex:1;padding:15px;font-size:17px" onclick="chooseSaveFile()">📂 选择存档文件导入</button>
+  </div>
+  <input type="file" id="saveFileInput" accept=".json,application/json,text/plain" style="display:none" onchange="onSaveFileChosen(this)">
+  <p class="note" id="fileMsg"></p></div>
+  <div class="mod"><h2>📷 方式二：扫码同步（电脑 → 手机）</h2>
+  <p class="note">在电脑上点下面按钮生成二维码，手机相机扫码打开，确认导入即可。手机往电脑搬请用方式一的存档文件。</p>
+  <div class="row"><button class="primary" style="flex:1;padding:14px;font-size:16px" onclick="showQr()">生成二维码</button></div>
+  <div id="qrBox" class="qrbox"></div></div>
+  <div class="mod"><h2>🔢 方式三：短备份码（备用）</h2>
+  <p class="note">新短码只有几百字符，一键复制后发到另一台粘贴导入。旧的 GEOMEM1. 长码也能在这里导入。</p>
+  <textarea id="exp" readonly placeholder="正在生成短备份码…"></textarea>
+  <p class="note" id="expLen"></p>
+  <div class="row"><button class="primary" style="flex:1;padding:13px" onclick="copyCode(this)">📋 一键复制短备份码</button></div>
+  <p class="note" style="margin-top:14px">导入：把短备份码（或旧长码）粘贴到下面，点导入后先看概要再确认。</p>
+  <textarea id="imp" placeholder="GEO2...."></textarea>
+  <div class="row" style="margin-top:8px"><button class="green" style="flex:1;padding:13px" onclick="importCode()">校验并导入</button></div>
   <p class="note" id="impMsg"></p></div>`;
   window.scrollTo(0,0);
+  exportShortCode().then(code=>{
+    const t=document.getElementById("exp");
+    if(t){t.value=code;setSyncMsg("expLen","短备份码共 "+code.length+" 字符（旧长码有几万字符）。");}
+  }).catch(()=>setSyncMsg("expLen","短备份码生成失败，请用存档文件同步。",true));
 }
-function copyCode(){
-  const t=document.getElementById("exp"); t.select();
-  if(navigator.clipboard) navigator.clipboard.writeText(t.value).then(()=>alert("已复制"));
-  else{document.execCommand("copy");alert("已复制");}
+
+
+// ---- 二维码编码器(内嵌,字节模式+纠错等级L,版本1-40自动选,无外网依赖) ----
+const QR_ECC_L=[7,10,15,20,26,18,20,24,30,18,20,24,26,30,22,24,28,30,28,28,28,28,30,30,26,28,30,30,30,30,30,30,30,30,30,30,30,30,30,30];
+const QR_NB_L=[1,1,1,1,1,2,2,2,2,4,4,4,4,4,6,6,6,6,7,8,8,9,9,10,12,12,12,13,14,15,16,17,18,19,19,20,21,22,24,25];
+const QR_DATA_CW_L=[19,34,55,80,108,136,156,194,232,274,324,370,428,461,523,589,647,721,795,861,932,1006,1094,1174,1276,1370,1468,1531,1631,1735,1843,1955,2071,2191,2306,2434,2566,2702,2812,2956];
+const QR_GF_EXP=new Uint8Array(512), QR_GF_LOG=new Uint8Array(256);
+(function(){let x=1;for(let i=0;i<255;i++){QR_GF_EXP[i]=x;QR_GF_LOG[x]=i;x<<=1;if(x&0x100)x^=0x11D;}for(let i=255;i<512;i++)QR_GF_EXP[i]=QR_GF_EXP[i-255];})();
+function qrGfMul(a,b){return a&&b?QR_GF_EXP[QR_GF_LOG[a]+QR_GF_LOG[b]]:0;}
+function qrRsDivisor(deg){
+  const res=new Array(deg).fill(0); res[deg-1]=1;
+  let root=1;
+  for(let i=0;i<deg;i++){
+    for(let j=0;j<res.length;j++){
+      res[j]=qrGfMul(res[j],root);
+      if(j+1<res.length)res[j]^=res[j+1];
+    }
+    root=qrGfMul(root,0x02);
+  }
+  return res;
 }
-function importCode(){
-  const msg=document.getElementById("impMsg");
-  const code=document.getElementById("imp").value.trim();
-  const parts=code.split(".");
-  if(parts.length!==3||parts[0]!=="GEOMEM1"){msg.textContent="❌ 备份码格式不对，请确认完整粘贴。";return;}
-  if(checksum(parts[1])!==parts[2]){msg.textContent="❌ 校验失败，备份码可能不完整或被改动，未导入。";return;}
-  let data;
-  try{data=JSON.parse(decodeURIComponent(escape(atob(parts[1]))));}catch(e){msg.textContent="❌ 备份码内容无法解析，未导入。";return;}
-  if(!data||typeof data!=="object"||typeof data.stars!=="object"||typeof data.srs!=="object"){msg.textContent="❌ 备份码内容不完整，未导入。";return;}
-  if(!confirm("导入将覆盖当前进度（星星、熟练度、不熟本和要背选择），确定继续？"))return;
-  save=normalizeSave(Object.assign(defaultSave(),data)); // 旧备份码无选择字段时按推荐初始化
-  persist();
-  alert("导入成功");
-  renderHome();
+function qrRsRemainder(data,div){
+  const res=new Array(div.length).fill(0);
+  data.forEach(b=>{
+    const factor=b^res.shift(); res.push(0);
+    div.forEach((coef,i)=>{res[i]^=qrGfMul(coef,factor);});
+  });
+  return res;
+}
+function qrAlignPositions(version,size){
+  if(version===1)return [];
+  const num=Math.floor(version/7)+2;
+  const step=version===32?26:Math.ceil((version*4+4)/(num*2-2))*2;
+  const pos=[6];
+  for(let i=0,p=size-7;i<num-1;i++,p-=step)pos.splice(1,0,p);
+  return pos;
+}
+function qrEncode(text){
+  const bytes=typeof TextEncoder!=="undefined"?new TextEncoder().encode(text)
+    :new Uint8Array(unescape(encodeURIComponent(text)).split("").map(c=>c.charCodeAt(0)));
+  let version=0;
+  for(let v=1;v<=40;v++){
+    const bits=4+(v<=9?8:16)+bytes.length*8;
+    if(bits<=QR_DATA_CW_L[v-1]*8){version=v;break;}
+  }
+  if(!version)throw new Error("存档数据太长，二维码装不下");
+  const dataCw=QR_DATA_CW_L[version-1], eccLen=QR_ECC_L[version-1], nb=QR_NB_L[version-1];
+  // 数据位流:模式(字节)+长度+数据+终止+填充
+  const bb=[];
+  const pushBits=(val,len)=>{for(let i=len-1;i>=0;i--)bb.push((val>>>i)&1);};
+  pushBits(0x4,4); pushBits(bytes.length,version<=9?8:16);
+  bytes.forEach(b=>pushBits(b,8));
+  const cap=dataCw*8;
+  pushBits(0,Math.min(4,cap-bb.length));
+  while(bb.length%8)bb.push(0);
+  for(let pad=0xEC;bb.length<cap;pad^=0xEC^0x11)pushBits(pad,8);
+  const data=[];for(let i=0;i<bb.length;i+=8){let b=0;for(let j=0;j<8;j++)b=(b<<1)|bb[i+j];data.push(b);}
+  // 分块+纠错+交织
+  const totalCw=dataCw+eccLen*nb;
+  const shortLen=Math.floor(totalCw/nb), numShort=nb-totalCw%nb;
+  const div=qrRsDivisor(eccLen), blocks=[]; let k=0;
+  for(let i=0;i<nb;i++){
+    const datLen=shortLen-eccLen+(i<numShort?0:1);
+    const block=data.slice(k,k+datLen); k+=datLen;
+    blocks.push({data:block,ecc:qrRsRemainder(block,div)});
+  }
+  const result=[];
+  const maxDat=Math.max.apply(null,blocks.map(b=>b.data.length));
+  for(let i=0;i<maxDat;i++)blocks.forEach(b=>{if(i<b.data.length)result.push(b.data[i]);});
+  for(let i=0;i<eccLen;i++)blocks.forEach(b=>result.push(b.ecc[i]));
+  return qrDrawMatrix(version,result);
+}
+function qrDrawMatrix(version,codewords){
+  const size=version*4+17;
+  const mod=[],fn=[];
+  for(let y=0;y<size;y++){mod.push(new Array(size).fill(false));fn.push(new Array(size).fill(false));}
+  const set=(x,y,v)=>{if(0<=x&&x<size&&0<=y&&y<size){mod[y][x]=!!v;fn[y][x]=true;}};
+  // 时序图案
+  for(let i=0;i<size;i++){set(6,i,i%2===0);set(i,6,i%2===0);}
+  // 定位图案
+  const finder=(cx,cy)=>{
+    for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){
+      const d=Math.max(Math.abs(dx),Math.abs(dy));
+      set(cx+dx,cy+dy,d!==2&&d!==4);
+    }
+  };
+  finder(3,3);finder(size-4,3);finder(3,size-4);
+  // 校正图案
+  const align=qrAlignPositions(version,size);
+  align.forEach(cy=>align.forEach(cx=>{
+    if((cx===align[0]&&cy===align[0])||(cx===align[0]&&cy===align[align.length-1])||(cx===align[align.length-1]&&cy===align[0]))return;
+    for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)
+      set(cx+dx,cy+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1);
+  }));
+  // 格式信息占位(先占后填)+暗模块
+  const drawFormat=(mask)=>{
+    const data=(1<<3)|mask; // 纠错等级L=01
+    let rem=data;
+    for(let i=0;i<10;i++)rem=(rem<<1)^(((rem>>>9)&1)*0x537);
+    const bits=((data<<10)|rem)^0x5412;
+    const get=i=>((bits>>>i)&1)!==0;
+    for(let i=0;i<=5;i++)set(8,i,get(i));
+    set(8,7,get(6));set(8,8,get(7));set(7,8,get(8));
+    for(let i=9;i<15;i++)set(14-i,8,get(i));
+    for(let i=0;i<8;i++)set(size-1-i,8,get(i));
+    for(let i=8;i<15;i++)set(8,size-15+i,get(i));
+    set(8,size-8,true);
+  };
+  drawFormat(0);
+  // 版本信息
+  if(version>=7){
+    let rem=version;
+    for(let i=0;i<12;i++)rem=(rem<<1)^(((rem>>>11)&1)*0x1F25);
+    const bits=(version<<12)|rem;
+    for(let i=0;i<18;i++){
+      const v=((bits>>>i)&1)!==0;
+      set(size-11+i%3,Math.floor(i/3),v);
+      set(Math.floor(i/3),size-11+i%3,v);
+    }
+  }
+  // 数据填充(蛇形)
+  let bitIdx=0; const totalBits=codewords.length*8;
+  for(let right=size-1;right>=1;right-=2){
+    if(right===6)right=5;
+    for(let vert=0;vert<size;vert++){
+      for(let j=0;j<2;j++){
+        const x=right-j;
+        const upward=((right+1)&2)===0;
+        const y=upward?size-1-vert:vert;
+        if(!fn[y][x]){
+          let v=false;
+          if(bitIdx<totalBits)v=((codewords[bitIdx>>>3]>>>(7-(bitIdx&7)))&1)!==0;
+          mod[y][x]=v; bitIdx++;
+        }
+      }
+    }
+  }
+  // 选掩码(罚分最低)
+  const maskBit=(mask,x,y)=>{
+    switch(mask){
+      case 0:return (x+y)%2===0;
+      case 1:return y%2===0;
+      case 2:return x%3===0;
+      case 3:return (x+y)%3===0;
+      case 4:return (Math.floor(y/2)+Math.floor(x/3))%2===0;
+      case 5:return (x*y)%2+(x*y)%3===0;
+      case 6:return ((x*y)%2+(x*y)%3)%2===0;
+      default:return ((x+y)%2+(x*y)%3)%2===0;
+    }
+  };
+  let best=null,bestScore=Infinity;
+  for(let mask=0;mask<8;mask++){
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++)
+      if(!fn[y][x]&&maskBit(mask,x,y))mod[y][x]=!mod[y][x];
+    drawFormat(mask);
+    const score=qrPenalty(mod,size);
+    if(score<bestScore){bestScore=score;best=mod.map(r=>r.slice());}
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++)
+      if(!fn[y][x]&&maskBit(mask,x,y))mod[y][x]=!mod[y][x];
+  }
+  return {version:version,size:size,modules:best};
+}
+function qrPenalty(mod,size){
+  let score=0;
+  const runPenalty=line=>{
+    let s=0,run=1;
+    for(let i=1;i<=line.length;i++){
+      if(i<line.length&&line[i]===line[i-1])run++;
+      else{if(run>=5)s+=run-2;run=1;}
+    }
+    return s;
+  };
+  for(let y=0;y<size;y++){
+    score+=runPenalty(mod[y]);
+    score+=runPenalty(mod.map(r=>r[y]));
+  }
+  for(let y=0;y<size-1;y++)for(let x=0;x<size-1;x++)
+    if(mod[y][x]===mod[y][x+1]&&mod[y][x]===mod[y+1][x]&&mod[y][x]===mod[y+1][x+1])score+=3;
+  const pat1=[true,false,true,true,true,false,true,false,false,false,false];
+  const pat2=[false,false,false,false,true,false,true,true,true,false,true];
+  const matchPat=(line,i,pat)=>pat.every((v,j)=>line[i+j]===v);
+  for(let y=0;y<size;y++){
+    const row=mod[y],col=mod.map(r=>r[y]);
+    for(let i=0;i+11<=size;i++){
+      if(matchPat(row,i,pat1)||matchPat(row,i,pat2))score+=40;
+      if(matchPat(col,i,pat1)||matchPat(col,i,pat2))score+=40;
+    }
+  }
+  let dark=0;mod.forEach(r=>r.forEach(v=>{if(v)dark++;}));
+  const pct=dark*100/(size*size);
+  score+=Math.floor(Math.abs(pct-50)/5)*10;
+  return score;
+}
+function qrSvg(qr){
+  const q=4,dim=qr.size+q*2; let d="";
+  qr.modules.forEach((row,y)=>row.forEach((v,x)=>{if(v)d+="M"+(x+q)+" "+(y+q)+"h1v1h-1z";}));
+  return `<svg viewBox="0 0 ${dim} ${dim}" width="320" height="320" style="max-width:86vw;height:auto;background:#fff;border:1px solid var(--line);border-radius:12px" role="img" aria-label="存档同步二维码"><rect width="${dim}" height="${dim}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
 if(window.bootGeoDesktop) window.bootGeoDesktop(); else renderHome();
