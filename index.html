@@ -111,6 +111,17 @@ sub,sup{font-size:.66em;line-height:0}sub{vertical-align:-.22em}sup{vertical-ali
 .tok{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 .tok.ghost{position:fixed;z-index:99;pointer-events:none;opacity:.92;box-shadow:0 6px 18px rgba(0,0,0,.25);transform:translate(-50%,-50%)}
 .pool{border:2px dashed transparent;border-radius:12px;padding:6px}
+/* 手写默写板 */
+.handpad{display:block;width:100%;height:270px;touch-action:none;background:#fffdf7;background-image:repeating-linear-gradient(transparent,transparent 53px,#eee3cb 54px);border:2px dashed #cbbfa5;border-radius:12px;cursor:crosshair}
+.hand-tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.hand-tools button{flex:1;min-width:76px}
+.hand-compare{display:block}
+.hand-answer{margin-top:12px;border-top:2px solid var(--line);padding-top:8px}
+@media (min-width:900px){
+  .handpad{height:320px}
+  .hand-compare{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+  .hand-answer{margin-top:0;border-top:none;padding-top:0}
+}
 @media (min-width:900px){
   .wrap{max-width:1080px;padding:24px 28px 56px}
   body{font-size:17px}
@@ -344,7 +355,7 @@ if(window.addEventListener) window.addEventListener("popstate",()=>{
   restoreView(navStack.pop());
 });
 try{history.replaceState({view:"home"},"");}catch(e){}
-const KIND_LABEL={cloze:"条文挖空",chain:"条文接龙",formula:"公式拼搭",number:"数字速记",card:"知识点卡"};
+const KIND_LABEL={cloze:"条文挖空",chain:"条文接龙",formula:"公式默写",number:"数字速记",card:"知识点卡"};
 // 背诵区 = 用户在知识点库里选了「要背」的集合,随时可改
 function pickState(p){ // "yes" 要背 / "no" 不背 / "unset" 未定(新增点)
   if(save.pick&&Object.prototype.hasOwnProperty.call(save.pick,p.id)) return save.pick[p.id]?"yes":"no";
@@ -416,7 +427,7 @@ const mastered=Object.values(save.srs).filter(s=>s.lv>=3).length;
 const due=dueIds().length;
 const unfamiliarPicked=save.unfamiliar.filter(id=>pById[id]&&isPicked(pById[id].p)).length;
 let h=`<h1>⛰️ 注册岩土背诵闯关</h1>
-<p class="sub">条文挖空 · 接龙 · 公式拼搭 · 数字速记（自选背诵版 v6.2·分式排版修复版）。全部 ${c.total} 个知识点都在知识点库里，你逐个决定要背还是不背；闯关、闪卡、复习只循环背你选的 <b>${c.yes}</b> 个。条文以规范原文为准，标「要点版」的是要点复述。</p>
+<p class="sub">条文挖空 · 接龙 · 公式手写默写 · 数字速记（自选背诵版 v6.2·手写默写版）。全部 ${c.total} 个知识点都在知识点库里，你逐个决定要背还是不背；闯关、闪卡、复习只循环背你选的 <b>${c.yes}</b> 个。条文以规范原文为准，标「要点版」的是要点复述。</p>
 <div class="stats">
 <div class="stat"><b>${c.yes}</b><span>要背</span></div>
 <div class="stat"><b>${c.no}</b><span>不背</span></div>
@@ -428,6 +439,10 @@ ${c.unset?`<p class="note" style="color:var(--bad)">🆕 有 ${c.unset} 个知�
 <button class="primary" onclick="renderLibrary()">📚 知识点库（挑要背的）</button>
 <button class="green" onclick="startReview()" ${due?"":"disabled"}>🔁 遗忘复习（${due}）</button>
 <button onclick="renderBackup()">💾 存档同步（文件/扫码）</button>
+</div>
+<div class="row" style="align-items:center;margin-top:8px"><span class="note">公式练习方式：</span>
+<button class="${formulaMode()==="hand"?"chip-on":""}" onclick="setFormulaMode('hand');renderHome()">✍️ 手写默写</button>
+<button class="${formulaMode()==="build"?"chip-on":""}" onclick="setFormulaMode('build');renderHome()">🧩 符号拼搭</button>
 </div>
 <p class="note">已熟练 ${mastered} 个 · 不熟本 ${unfamiliarPicked} 个（只算要背的）</p>`;
 BANK.modules.forEach(m=>{
@@ -615,6 +630,7 @@ function initItem(){
     it.slots=new Array(p.tokens.length).fill(null); // 每个槽位放的 pool uid,分式分子/分母各有槽位
     it.built=[]; it.tries=0;
   }
+  if(isHandItem(p)) it.hand={strokes:[],revealed:false,forced:false,eraser:false,showParams:false};
 }
 function header(){
   return `<div class="topbar">${backBtn()}<h2>${fmtMathText(run.title)}</h2><span class="note">${run.idx+1}/${run.items.length}</span></div>
@@ -714,6 +730,9 @@ function renderItem(){
     if(it.picked!==null) h+=`<div class="feedback">${it.feedback}<div class="body" style="font-size:15px;margin:6px 0">${fmtPointBody(p)}</div></div>
       <div class="row" style="margin-top:12px"><button class="primary" style="flex:1" onclick="finishItem()">继续</button></div>`;
   }
+  else if(p.kind==="card"&&it.hand){
+    h+=handBlock(it,p);
+  }
   else if(p.kind==="card"){
     if(it.cardState==="covered"){
       h+=`<div class="body"><span class="covered">${fmtMathText(p.body)}</span></div>
@@ -726,6 +745,9 @@ function renderItem(){
         <button class="green" style="flex:1" onclick="answerCard(true)">✅ 记住了</button>
         <button style="flex:1" onclick="answerCard(false)">📌 还不熟</button></div>`;
     }
+  }
+  else if(p.kind==="formula"&&it.hand){
+    h+=handBlock(it,p);
   }
   else if(p.kind==="formula"&&it.stage===1){
     h+=`<div class="note" style="margin-bottom:8px">拖拽符号到槽位拼出公式（分式分别拖进分子区和分母区），也可以点选符号自动填入；点已放入的符号可撤回，拖到符号池也可移除。</div>
@@ -746,7 +768,7 @@ function renderItem(){
     <div class="row" style="margin-top:12px"><button class="primary" style="flex:1" onclick="finishItem()">继续</button></div>`;
   }
   h+=`</div>`;
-  app.innerHTML=h; window.scrollTo(0,0);
+  app.innerHTML=h; window.scrollTo(0,0); setupHandpad();
 }
 function chooseCloze(i){
   const it=run.items[run.idx], p=it.p;
@@ -773,6 +795,149 @@ function answerCard(known){
   const it=run.items[run.idx];
   if(!known) it.wrongOnce=true;
   finishItem();
+}
+
+/* ---------- 公式手写默写(默认) / 符号拼搭(可选) ---------- */
+function formulaMode(){
+  try{return localStorage.getItem("geotechFormulaMode")==="build"?"build":"hand";}catch(e){return "hand";}
+}
+function setFormulaMode(m){
+  try{localStorage.setItem("geotechFormulaMode",m==="build"?"build":"hand");}catch(e){}
+}
+// 公式点 + 带等号的公式类知识点卡,手写模式下走手写默写;拼搭模式卡片仍翻开对照
+function isHandItem(p){
+  if(formulaMode()!=="hand") return false;
+  if(p.kind==="formula") return true;
+  if(p.kind==="card"&&p.body&&p.body.includes("=")) return true;
+  return false;
+}
+// 题面只给等号左边:τf = ？
+function formulaPrompt(p){
+  if(p.kind!=="formula"||!p.expr) return "";
+  const rel=["=","≤","≥","∝","<",">"];
+  const idx=p.expr.findIndex(n=>typeof n==="string"&&rel.includes(n));
+  const lhs=idx>=0?p.expr.slice(0,idx+1):p.expr.slice(0,1);
+  return `<div class="formula-big">${renderExprStatic(lhs)} ？</div>`;
+}
+function handBlock(it,p){
+  const hd=it.hand;
+  let h=`<div class="note" style="margin-bottom:4px">✍️ 在下面手写板上默写这个公式（手指、鼠标、触控笔都能写，分式上下两层照常写），写完点「对照答案」。</div>`;
+  h+=formulaPrompt(p);
+  if(p.params&&p.params.length){
+    h+=hd.showParams?paramsLine(p)
+      :`<div class="row"><button onclick="toggleHandParams()">💡 参数提示</button></div>`;
+  }
+  const answer=hd.revealed?`<div class="hand-answer">
+      <div class="note">${hd.forced?"没默写直接看答案，这次记为还不熟：":"标准公式，对照一下你写的："}</div>
+      ${p.kind==="formula"?`<div class="formula-big">${fmtPointBody(p)}</div>`:`<div class="body">${fmtMathText(p.body)}</div>`}
+      ${paramsLine(p)}
+      ${p.note?`<div class="note">${fmtMathText(p.note)}</div>`:""}
+    </div>`:"";
+  h+=`<div class="hand-compare"><div>
+    <canvas id="handpad" class="handpad" aria-label="手写默写板"></canvas>
+    <div class="hand-tools">
+      <button onclick="handUndo()">↩️ 撤销一笔</button>
+      <button id="handEraserBtn" class="${hd.eraser?"chip-on":""}" onclick="handToggleEraser()">🧽 橡皮</button>
+      <button onclick="handClear()">🧹 清空</button>
+    </div></div>${answer}</div>`;
+  if(!hd.revealed){
+    h+=`<div class="row" style="margin-top:14px"><button class="primary" style="flex:1" onclick="revealHand()">👀 对照答案</button></div>`;
+  }else if(hd.forced){
+    h+=`<div class="row" style="margin-top:14px"><button class="primary" style="flex:1" onclick="answerHand(false)">📌 还不熟，继续</button></div>`;
+  }else{
+    h+=`<div class="row" style="margin-top:14px">
+      <button class="green" style="flex:1" onclick="answerHand(true)">✅ 记住了</button>
+      <button style="flex:1" onclick="answerHand(false)">😕 还不熟</button></div>`;
+  }
+  return h;
+}
+function toggleHandParams(){
+  const it=run.items[run.idx]; it.hand.showParams=!it.hand.showParams; renderItem();
+}
+function handInkPoints(it){
+  return it.hand.strokes.filter(st=>!st.eraser).reduce((n,st)=>n+st.pts.length,0);
+}
+function revealHand(){
+  const it=run.items[run.idx];
+  if(handInkPoints(it)<3){
+    if(!confirm("还没在手写板上默写。直接看答案的话，这次会自动记为「还不熟」。确定要看吗？")) return;
+    it.hand.forced=true; it.wrongOnce=true;
+  }
+  it.hand.revealed=true; renderItem();
+}
+function answerHand(known){
+  const it=run.items[run.idx];
+  if(!known) it.wrongOnce=true;
+  finishItem();
+}
+function handUndo(){
+  const it=run.items[run.idx]; it.hand.strokes.pop(); drawHandpad();
+}
+function handClear(){
+  const it=run.items[run.idx]; it.hand.strokes=[]; drawHandpad();
+}
+function handToggleEraser(){
+  const it=run.items[run.idx]; it.hand.eraser=!it.hand.eraser;
+  const b=document.getElementById("handEraserBtn");
+  if(b) b.className=it.hand.eraser?"chip-on":"";
+}
+// 笔迹存归一化坐标(0-1),只当次对照用,不进存档
+function drawHandpad(){
+  const cv=document.getElementById("handpad");
+  if(!cv||!cv.getContext||!run) return;
+  const ctx=cv.getContext("2d"); if(!ctx) return;
+  const it=run.items[run.idx]; if(!it||!it.hand) return;
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.lineCap="round"; ctx.lineJoin="round";
+  const dpr=cv.width/(cv.clientWidth||cv.width);
+  it.hand.strokes.forEach(st=>{
+    ctx.globalCompositeOperation=st.eraser?"destination-out":"source-over";
+    ctx.strokeStyle="#2b2620";
+    ctx.lineWidth=(st.eraser?26:3.2)*dpr;
+    ctx.beginPath();
+    st.pts.forEach((pt,i)=>{
+      const x=pt[0]*cv.width, y=pt[1]*cv.height;
+      if(i===0) ctx.moveTo(x,y);
+      else{
+        const prev=st.pts[i-1];
+        ctx.quadraticCurveTo(prev[0]*cv.width,prev[1]*cv.height,(prev[0]+pt[0])/2*cv.width,(prev[1]+pt[1])/2*cv.height);
+      }
+    });
+    if(st.pts.length===1) ctx.lineTo(st.pts[0][0]*cv.width+0.1,st.pts[0][1]*cv.height+0.1);
+    ctx.stroke();
+  });
+  ctx.globalCompositeOperation="source-over";
+}
+function setupHandpad(){
+  const cv=document.getElementById("handpad");
+  if(!cv||!cv.getContext||!run) return;
+  const it=run.items[run.idx]; if(!it||!it.hand) return;
+  const dpr=window.devicePixelRatio||1;
+  const w=cv.clientWidth||600, hgt=cv.clientHeight||270;
+  cv.width=Math.round(w*dpr); cv.height=Math.round(hgt*dpr);
+  drawHandpad();
+  let drawing=null;
+  const pos=e=>{
+    const r=cv.getBoundingClientRect();
+    return [Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),
+            Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))];
+  };
+  cv.onpointerdown=e=>{
+    if(e.pointerType==="mouse"&&e.button!==0) return;
+    e.preventDefault();
+    try{cv.setPointerCapture(e.pointerId);}catch(err){}
+    drawing={eraser:!!it.hand.eraser,pts:[pos(e)]};
+    it.hand.strokes.push(drawing);
+    drawHandpad();
+  };
+  cv.onpointermove=e=>{
+    if(!drawing) return;
+    e.preventDefault();
+    drawing.pts.push(pos(e));
+    drawHandpad();
+  };
+  const end=e=>{ if(drawing){e.preventDefault(); drawing=null; drawHandpad();} };
+  cv.onpointerup=end; cv.onpointercancel=end;
 }
 function renderExprSlots(expr,it){
   let idx=0;
@@ -965,7 +1130,7 @@ function renderCardsDone(){
 }
 
 // ===== 存档同步 v6.1:存档文件(主推) / 扫码 / 短备份码;旧 GEOMEM1. 长码仍可导入 =====
-const APP_VERSION="v6.2·分式排版修复版";
+const APP_VERSION="v6.2·手写默写版";
 const MOBILE_URL="https://saddurian86.github.io/geotechnical-quiz/";
 function isPlainObj(o){return !!o&&typeof o==="object"&&!Array.isArray(o);}
 function checksum(s){let h=0;for(let i=0;i<s.length;i++){h=(h*31+s.charCodeAt(i))>>>0;}return h.toString(36);}
