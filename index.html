@@ -9,6 +9,8 @@
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="apple-touch-icon.png">
 <title>注册岩土条文公式背诵闯关</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f404a">
 <!--
 如何增删背诵点（数据与逻辑分离）：
 背诵点数据在下方 const BANK = {...} 中，也可编辑 seed.json 后用 build_mem.py 重新生成本文件。
@@ -1852,6 +1854,13 @@ function qrSvg(qr){
 }
 
 if(window.bootGeoDesktop) window.bootGeoDesktop(); else renderHome();
+</script>
+<script>
+if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("./sw.js").catch(function () {});
+  });
+}
 </script>
 </body>
 </html>
